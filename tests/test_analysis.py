@@ -226,3 +226,11 @@ def test_sync_window_includes_reordered_samples() -> None:
     report = analyze(rows, profile, checks=[])
     (event,) = report.findings
     assert (event.start_ns, event.end_ns, report.sync[0]["outside"]) == (50, 90, 3)
+
+
+@pytest.mark.parametrize("memory", [None, 1])
+def test_period_equality(memory):
+    profile = Profile({"t": Limit(hz=0.16384)})
+    for d in (-1, 0, 1):
+        rows = [Sample("t", 0), Sample("t", 18_310_546_875 + d)]
+        assert analyze(rows, profile, memory_mb=memory).failed("warning") == (d > 0)

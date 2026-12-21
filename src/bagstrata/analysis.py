@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from bisect import bisect_left
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -19,7 +18,7 @@ def _p95(values: list[int]) -> float | None:
         return None
     # Callers own these scratch lists. Avoid copying a full topic for each percentile.
     values.sort()
-    return values[math.ceil(0.95 * len(values)) - 1] / MS
+    return values[(95 * len(values) + 99) // 100 - 1] / MS
 
 
 def _stats(trace: Trace) -> dict[str, Any]:

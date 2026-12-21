@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from fractions import Fraction
 
-from ..model import MS, Finding, Trace, budget_ns
+from ..model import MS, SEC, Finding, Trace, budget_ns
 
 SUMMARY = "Recorder gaps beyond a budget or three nominal periods."
 
@@ -16,6 +17,9 @@ def run(trace: Trace) -> Iterator[Finding]:
     period = trace.period_ns
     if budget is not None:
         threshold = budget_ns(budget)
+    elif trace.limit.hz is not None:
+        # An interval equal to exactly three periods must pass.
+        threshold = (3 * SEC) // Fraction(str(trace.limit.hz))
     elif period is not None:
         threshold = 3 * period
     else:

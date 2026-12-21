@@ -5,11 +5,11 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Iterable, Mapping
-from decimal import Decimal
+from fractions import Fraction
 from typing import Any
 
 from .analysis import compare
-from .model import Report, Sample
+from .model import SEC, Report, Sample
 
 METRICS = ("rate_hz", "max_gap_ms", "p95_gap_ms", "p95_abs_age_ms")
 
@@ -30,11 +30,23 @@ def distribution(rows: Iterable[Sample]) -> dict[str, list[int]]:
     return result
 
 
-def _distance(left: list[int], right: list[int]) -> float | None:
+def _metric(topic: Mapping[str, Any], name: str) -> Fraction | None:
+    if topic[name] is None:
+        return None
+    if name == "rate_hz":
+        return Fraction((topic["count"] - 1) * SEC, topic["last_ns"] - topic["first_ns"])
+    return Fraction(str(topic[name]))
+
+
+def _distance(left: list[int], right: list[int]) -> Fraction | None:
+    if not left or not right:
+        return None
+    if len(left) != len(right) or any(type(n) is not int or n < 0 for n in left + right):
+        raise ValueError("expected matching histograms of nonnegative counts")
     a, b = sum(left), sum(right)
     if not a or not b:
         return None
-    return sum(abs(x * b - y * a) for x, y in zip(left, right)) / (2 * a * b)
+    return Fraction(sum(abs(x * b - y * a) for x, y in zip(left, right)), 2 * a * b)
 
 
 def history(
@@ -58,8 +70,12 @@ def history(
             raise ValueError(f"invalid regression threshold {key}")
     if "gap_tv" in limits and histograms is None:
         raise ValueError("gap_tv requires interval histograms")
+    bounds = {key: Fraction(str(value)) for key, value in limits.items()}
+    by_name = {baseline_name: baseline.topics}
     runs = []
     for name, report in candidates:
+        if histograms is not None and by_name.setdefault(name, report.topics) != report.topics:
+            raise ValueError("different reports require distinct histogram names")
         diff = compare(baseline, report)
         failures = (
             [{"topic": t, "reason": "removed"} for t in diff["removed"]] if limits else []
@@ -69,22 +85,21 @@ def history(
             old, new = baseline.topics[topic], report.topics[topic]
             metrics: dict[str, Any] = {}
             for metric in METRICS:
-                a, b = old[metric], new[metric]
-                delta = (
-                    None if a is None or b is None else float(Decimal(str(b)) - Decimal(str(a)))
-                )
-                pct = (
-                    float(100 * Decimal(str(delta)) / Decimal(str(a)))
-                    if a and delta is not None
-                    else None
-                )
-                metrics[metric] = {"baseline": a, "value": b, "delta": delta, "percent": pct}
+                a, b = _metric(old, metric), _metric(new, metric)
+                delta = None if a is None or b is None else b - a
+                pct = 100 * delta / a if a and delta is not None else None
+                metrics[metric] = {
+                    "baseline": old[metric],
+                    "value": new[metric],
+                    "delta": float(delta) if delta is not None else None,
+                    "percent": float(pct) if pct is not None else None,
+                }
                 for key, value in ((metric, delta), (metric + "_pct", pct)):
                     if key not in limits:
                         continue
                     if (
                         value is None
-                        or (-value if metric == "rate_hz" else value) > limits[key]
+                        or (-value if metric == "rate_hz" else value) > bounds[key]
                     ):
                         failures.append(
                             {
@@ -93,9 +108,12 @@ def history(
                             }
                         )
             if histograms is not None:
-                tv = _distance(histograms[baseline_name][topic], histograms[name][topic])
-                metrics["gap_tv"] = tv
-                if "gap_tv" in limits and (tv is None or tv > limits["gap_tv"]):
+                tv = _distance(
+                    histograms.get(baseline_name, {}).get(topic, []),
+                    histograms.get(name, {}).get(topic, []),
+                )
+                metrics["gap_tv"] = float(tv) if tv is not None else None
+                if "gap_tv" in limits and (tv is None or tv > bounds["gap_tv"]):
                     failures.append(
                         {
                             "topic": topic,

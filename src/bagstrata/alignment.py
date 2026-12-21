@@ -123,6 +123,10 @@ def align(
     rows.sort(key=lambda pair: pair[0])
     times = [t for t, _ in rows]
     matches: list[Match] = []
+    extrapolated = False
+    source_times: set[int] = set()
+    target_times: set[int] = set()
+    total = squared = worst = 0
     for sample in source:
         s = sample.time_ns if source_domain == "record" else sample.stamp_ns
         if s is None:
@@ -157,24 +161,26 @@ def align(
             if values.keys() != continuous:
                 matches.append(Match(s, (), None, {}))
                 continue
-        matches.append(Match(s, tuple(t for t, _ in candidates), distance, values))
-    distances = [m.distance_ns for m in matches if m.distance_ns is not None]
-    coverage = len(distances) / len(matches) if matches else 0.0
-    rms = sqrt(sum(d * d for d in distances) / len(distances)) if distances else None
+        if clock and not extrapolated:
+            for _, row in candidates:
+                raw = row.time_ns if target_domain == "record" else row.stamp_ns
+                if raw is not None and not 0 <= raw - clock.anchor_ns <= clock.span_ns:
+                    extrapolated = True
+                    break
+        matched = tuple(t for t, _ in candidates)
+        matches.append(Match(s, matched, distance, values))
+        if len(source_times) < 3:
+            source_times.add(s)
+        if len(target_times) < 3:
+            target_times.update(matched)
+        total += 1
+        squared += distance * distance
+        worst = max(worst, distance)
+    coverage = total / len(matches) if matches else 0.0
+    rms = sqrt(squared / total) if total else None
     confidence = "insufficient"
-    if (
-        len({m.source_ns for m in matches if m.target_ns}) >= 3
-        and len({t for m in matches for t in m.target_ns}) >= 3
-    ):
+    if len(source_times) >= 3 and len(target_times) >= 3:
         confidence = "partial" if missing or coverage < 1 else "complete"
-        if clock and (
-            clock.max_residual_ns > tolerance_ns
-            or any(
-                t < clock.convert(clock.anchor_ns)
-                or t > clock.convert(clock.anchor_ns + clock.span_ns)
-                for m in matches
-                for t in m.target_ns
-            )
-        ):
+        if clock and (clock.max_residual_ns > tolerance_ns or extrapolated):
             confidence = "uncertain"
-    return Alignment(matches, missing, coverage, rms, max(distances, default=None), confidence)
+    return Alignment(matches, missing, coverage, rms, worst if total else None, confidence)

@@ -143,3 +143,13 @@ def test_bad_fit_reduces_confidence():
     sources = [Sample("x", i, clock.convert(i)) for i in (0, 10, 20)]
     assert clock.max_residual_ns > 0
     assert align(sources, targets, tolerance_ns=0, clock=clock).confidence == "uncertain"
+
+
+@pytest.mark.parametrize("domain", ["record", "stamp"])
+def test_extrapolation_uses_raw_clock_before_rounding(domain):
+    clock = fit_clock([(0, 0), (2, 1), (4, 2)])
+    sources = [Sample("s", i, i) for i in range(3)]
+    targets = [Sample("t", i, i) for i in (-1, 2, 4)]
+    report = align(sources, targets, target_domain=domain, tolerance_ns=0, clock=clock)
+    assert report.rms_ns == 0
+    assert report.confidence == "uncertain"

@@ -144,3 +144,29 @@ def test_multi_cli(tmp_path, capsys):
 def test_empty_history():
     with pytest.raises(ValueError):
         history(run(1), [])
+
+
+@pytest.mark.parametrize("period", [19_999_999, 20_000_000, 20_000_001])
+def test_rate_limit_exact(period):
+    result = history(run(18_000_000), [("test", run(period))], thresholds={"rate_hz_pct": 10})
+    assert result["passed"] == (period <= 20_000_000)
+
+
+def test_histogram_evidence():
+    old, new = run(1), run(2)
+    options = dict(histograms={"baseline": {"a": [1, 0]}}, thresholds={"gap_tv": 0})
+    with pytest.raises(ValueError, match="distinct"):
+        history(old, [("baseline", new)], **options)
+    missing = history(old, [("candidate", new)], **options)
+    assert missing["runs"][0]["failures"] == [{"topic": "a", "reason": "missing:gap_tv"}]
+    assert history(old, [("baseline", old)], **options)["passed"]
+
+
+@pytest.mark.parametrize("bins", [[0], [1, -2], [False, True]])
+def test_bad_distribution_shape(bins):
+    with pytest.raises(ValueError, match="histograms"):
+        history(
+            run(1),
+            [("candidate", run(2))],
+            histograms={"baseline": {"a": [1, 0]}, "candidate": {"a": bins}},
+        )

@@ -4,27 +4,36 @@
 [![Python 3.9–3.13](https://img.shields.io/badge/python-3.9–3.13-146c78)](https://github.com/hemalnakum011-lang/bagstrata/blob/main/pyproject.toml)
 [![License MIT](https://img.shields.io/badge/license-MIT-146c78)](https://github.com/hemalnakum011-lang/bagstrata/blob/main/LICENSE)
 
-**Offline timing diagnostics for ROS 2 recordings.** Use bagstrata to find
+**Offline robotics telemetry analysis · 0.2.0 development branch**
+
+Use bagstrata to find
 gaps across sensor streams, measure recorder-to-header offsets and check
 synchronization budgets before a regression reaches the next test run.
 
-Start with a SQLite or uncompressed MCAP recording. Inspect the timeline in a
+Read ROS 2 SQLite and MCAP, CSV, JSONL, MAVLink tlogs and DataFlash BIN. Inspect the timeline in a
 self-contained HTML dashboard, compare two runs in JSON, or enforce a timing
-profile in CI. Analysis uses only the Python standard library and works offline
+profile in CI. The core uses only the Python standard library and works offline
 without ROS or a running robot.
 
 [Quick start](#try-a-reproducible-recording) · [Dashboard](#dashboard-walkthrough) ·
 [CLI](#analyze-your-recording) · [Formats](#formats-and-limits) ·
 [Architecture](#architecture) · [Contributing](#contributing)
 
+[Engine and migration guide](docs/engine.md) · [Five worked examples](docs/examples.md) ·
+[Reader validation](docs/formats.md) · [Benchmarks](docs/performance.md) ·
+[Dashboard controls](docs/dashboard.md)
+
+For large recordings, `--memory-mb 16` enables a temporary disk index with a
+16 MiB SQLite cache. In a five-million-message synthetic run, peak RSS fell
+from 2,043 to 32 MiB and runtime rose from 19 to 45 seconds. Actual cost
+depends on message fields, findings, topic count and synchronization pairs.
+
 ## Try a reproducible recording
 
-From a checkout, use Python 3.9 or later. The demo creates a new file and prints
+From the root of a checkout containing 0.2.0, use Python 3.9 or later. The demo creates a new file and prints
 a matching JSON profile. Use an empty working directory for the generated files.
 
 ```bash
-git clone https://github.com/hemalnakum011-lang/bagstrata.git
-cd bagstrata
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[dev]'
@@ -43,7 +52,7 @@ bagstrata compare clean.db3 flight.db3 --profile profile.json
 Open `report.html` locally in a browser with JavaScript enabled. The synthetic run
 contains 2,427 messages, five errors and three warnings.
 
-1. Click **5.050** in the **shared_gap** row and choose **Zoom to selection**.
+1. Click **5.050** in the **shared_gap** row to zoom.
    The 610 ms IMU gap and 700 ms odometry gap overlap for 550 ms.
 2. Return to **Full recording**, filter to `/odom` and select the **age** event
    at 11.200 s. Ten records arrive with a 171 ms offset.
@@ -65,7 +74,7 @@ bagstrata analyze samples.jsonl
 ```
 
 `analyze` runs all installed detectors by default. Repeat `--check` to pin a subset.
-The terminal shows the first 50 findings. JSON and HTML include the full list.
+The terminal shows the first 50 findings. JSON includes all findings. The HTML preview includes up to 20,000 and can contain sensitive telemetry.
 New HTML and demo files are created exclusively. Shell redirection can overwrite
 files, so keep input and output paths distinct.
 
@@ -79,7 +88,7 @@ By default only errors fail CI. Use `--fail-on warning` for any finding or
 `--fail-on never` to gather evidence regardless of findings. Input errors still fail.
 Comparison prints JSON changes in rates, gaps, offsets and finding counts, second
 recording minus first. Compare similar durations and workloads. A missing metric
-has a null delta. Comparison itself does not gate CI.
+has a null delta. Add `--thresholds limits.json` for a regression gate. See the [CI example](docs/examples.md#4-gate-telemetry-changes-in-ci).
 
 ## Timing contract
 
@@ -128,7 +137,7 @@ profile = Profile({"/imu": Limit(hz=100, max_gap_ms=30)})
 report = analyze(read("flight.db3"), profile)
 for event in report.findings:
     print(event.code, event.topics, event.start_ns, event.detail)
-Path("analysis.html").write_text(html(report), encoding="utf-8")
+Path("analysis.html").write_text(html(report, read("flight.db3")), encoding="utf-8")
 print("CI failure", report.failed())
 ```
 
@@ -142,10 +151,14 @@ A standalone program can pass its own iterable of `Sample` objects or use
 
 - **SQLite** opens rosbag2 .db3 files read-only in message ID order. Only the
   first 4 KiB of each payload are fetched. Use a finalized recording.
-- **MCAP** reads uncompressed messages and uncompressed chunks in file order
-  with a 128 MiB limit per record. Chunk CRCs are checked when present. Summary
-  indexes and whole-file checksums are outside scope. Re-export compressed bags
-  uncompressed before analysis. Recorder time uses log_time.
+- **MCAP** reads uncompressed records and optional Zstandard or LZ4 chunks in file order
+  with a 128 MiB limit per record. Install `.[compression]` for compressed data.
+  Chunk and data-section CRCs are checked when present. Summary indexes
+  and summary CRCs are outside scope. Recorder time uses log_time.
+- **CSV** requires integer time_ns. Add topic, stamp_ns and numeric fields.
+- **MAVLink** timestamped .tlog uses `.[flight]`. **DataFlash** .BIN accepts
+  FMT-defined records with supported leading TimeUS or TimeMS fields.
+  See [formats](docs/formats.md) for dialects and limitations.
 - **Directories** must represent one recording with one storage format. Parts
   are ordered naturally by filename, so part 2 precedes part 10. Equal numeric parts use the full filename as a tie-breaker. Metadata YAML
   is ignored. Keep exports and unrelated runs outside a bag directory.
@@ -169,9 +182,9 @@ A standalone program can pass its own iterable of `Sample` objects or use
 flowchart TD
     A["SQLite · MCAP"] --> B["Storage readers + CDR decoding"]
     B --> C["Sample stream"]
-    J["JSON Lines reader"] --> C
+    J["JSON Lines · CSV · MAVLink · DataFlash"] --> C
     C --> X["export · JSON Lines"]
-    C --> D["Group by topic in file order"]
+    C --> D["Topic traces in RAM or SQLite"]
     D --> E["Trace · statistics and detectors"]
     P["Timing profile"] --> E
     P --> F["Cross-topic analysis"]
@@ -180,7 +193,9 @@ flowchart TD
     E --> G["Report"]
     F -->|Shared gaps and sync| G
     G --> H["Terminal · JSON · offline HTML"]
-    G --> I["Compare two reports"]
+    G --> I["Multi-run comparisons and gates"]
+    G --> K["Incident windows"]
+    C --> L["Clock calibration and alignment"]
 ```
 
 

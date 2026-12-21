@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+  />
+  <title>bagstrata · Recording analysis</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f2f5f6;
+      color: #192b37;
+      font:
+        15px/1.5 system-ui,
+        sans-serif;
+    }
+    main,
+    header div {
+      width: min(1180px, 94%);
+      margin: auto;
+    }
+    header {
+      background: #112c38;
+      color: #fff;
+      padding: 18px 0;
+    }
+    header div,
+    .bar,
+    .controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    header strong {
+      letter-spacing: -1px;
+      font-size: 21px;
+    }
+    header span {
+      font-size: 12px;
+      color: #a8ddd6;
+      letter-spacing: 2px;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 30px;
+      letter-spacing: -1px;
+    }
+    h2 {
+      font-size: 18px;
+    }
+    .bar {
+      margin: 24px 0 12px;
+    }
+    .muted,
+    small {
+      color: #526876;
+      font-size: 13px;
+    }
+    section {
+      border: 1px solid #dae2e6;
+      border-radius: 10px;
+      background: white;
+      padding: 18px;
+      margin: 12px 0;
+    }
+    #stats {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+    #stats div {
+      border-left: 3px solid #0c857c;
+      padding: 2px 13px;
+    }
+    b {
+      display: block;
+      font-size: 23px;
+      letter-spacing: -0.5px;
+    }
+    code,
+    #selected,
+    td,
+    button,
+    select,
+    .time {
+      font:
+        13px/1.55 ui-monospace,
+        monospace;
+    }
+    button,
+    select {
+      background: white;
+      border: 1px solid #bdcbd1;
+      color: inherit;
+      border-radius: 5px;
+      padding: 6px 11px;
+      cursor: pointer;
+      max-width: 100%;
+    }
+    button:hover:not(:disabled) {
+      background: #e0f4ef;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    .controls {
+      justify-content: flex-start;
+    }
+    #plot {
+      margin: 14px 0 8px;
+    }
+    .lane {
+      display: grid;
+      grid-template-columns: min(28%, 190px) 1fr;
+      align-items: center;
+      margin-top: 4px;
+    }
+    .lane code {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      padding-right: 8px;
+    }
+    canvas {
+      width: 100%;
+      height: 34px;
+      cursor: crosshair;
+      border-radius: 4px;
+    }
+    .time {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: #48606d;
+    }
+    #selected {
+      padding: 10px 14px;
+      border-left: 3px solid #158578;
+      background: #f1f7f7;
+      overflow-wrap: anywhere;
+    }
+    .scroll {
+      overflow: auto;
+    }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      text-align: left;
+      white-space: nowrap;
+    }
+    th,
+    td {
+      padding: 9px;
+      border-bottom: 1px solid #e9eef0;
+    }
+    th {
+      font-size: 12px;
+      color: #506573;
+    }
+    td {
+      font-variant-numeric: tabular-nums;
+    }
+    td:last-child {
+      white-space: normal;
+      min-width: 155px;
+    }
+    .error {
+      color: #b32c36;
+    }
+    .warning {
+      color: #945100;
+    }
+    .chosen {
+      background: #eaf6f3;
+    }
+    footer {
+      margin: 24px 0;
+      overflow-wrap: anywhere;
+    }
+    #events button {
+      border: 0;
+      text-decoration: underline;
+      background: transparent;
+      color: #075c5e;
+      padding: 0;
+    }
+    @media (max-width: 650px) {
+      #stats {
+        grid-template-columns: 1fr 1fr;
+      }
+      section {
+        padding: 12px;
+      }
+      h1 {
+        font-size: 24px;
+      }
+      .time span:nth-child(even) {
+        visibility: hidden;
+      }
+    }
+  </style>
+  <header>
+    <div><strong>bagstrata</strong><span>RECORDING ANALYSIS</span></div>
+  </header>
+  <main>
+    <div class="bar">
+      <h1 id="verdict"></h1>
+      <p id="origin" class="muted"></p>
+    </div>
+    <section id="stats"></section>
+    <div class="bar">
+      <h2>Event timeline</h2>
+      <div class="controls">
+        <button id="reset">Full recording</button><button id="zoom">Zoom to selection</button>
+      </div>
+    </div>
+    <section>
+      <div class="controls">
+        <select aria-label="Topic" id="topic">
+          <option value="">All topics</option>
+        </select>
+        <select aria-label="Severity" id="level">
+          <option value="">All levels</option>
+          <option>error</option>
+          <option>warning</option>
+        </select>
+        <small
+          >Teal shows topic span · <span class="error">Red marks errors</span> ·
+          <span class="warning">Amber marks warnings</span></small
+        >
+      </div>
+      <div id="plot"></div>
+      <div id="selected"></div>
+    </section>
+    <div class="bar">
+      <h2>Findings</h2>
+      <div class="controls">
+        <small id="count"></small> <button id="prev">Previous</button
+        ><button id="next">Next</button>
+      </div>
+    </div>
+    <section class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Start (s)</th>
+            <th>Level</th>
+            <th>Check</th>
+            <th>Topics</th>
+            <th>Evidence</th>
+          </tr>
+        </thead>
+        <tbody id="events"></tbody>
+      </table>
+    </section>
+    <div class="bar">
+      <h2>Topic measurements</h2>
+      <small>Intervals and absolute header offsets in milliseconds</small>
+    </div>
+    <section class="scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Topic</th>
+            <th>Messages</th>
+            <th>Stamped</th>
+            <th>Hz</th>
+            <th>p95 gap</th>
+            <th>Max gap</th>
+            <th>p95 offset</th>
+            <th>Message type</th>
+          </tr>
+        </thead>
+        <tbody id="topics"></tbody>
+      </table>
+    </section>
+    <div id="pairs"></div>
+    <footer class="muted">
+      Times are relative to the earliest record. A shared gap is an overlap of silent intervals.
+      Clock offsets include differences between time bases. Neither establishes a cause.
+    </footer>
+  </main>
+  <script id="report-data" type="application/json">
+    /*REPORT_DATA*/
+  </script>
+  <script>
+    "use strict";
+    const data = JSON.parse(document.getElementById("report-data").textContent);
+    const $ = (id) => document.getElementById(id);
+    function add(parent, tag, text, cls = "") {
+      const node = document.createElement(tag);
+      node.className = cls;
+      if (text !== undefined) node.textContent = text;
+      parent.append(node);
+      return node;
+    }
+    const fmt = (v) => (v == null ? "—" : v.toFixed(2));
+    const entries = Object.entries(data.topics),
+      all = data.events,
+      errors = all.filter((e) => e[3] === "error").length;
+    $("verdict").textContent = errors
+      ? "Timing checks failed"
+      : all.length
+        ? "Review warnings"
+        : "No findings";
+    $("origin").textContent = "Recorder start " + data.start + " ns";
+    for (const [label, n] of [
+      ["Duration", fmt(data.duration) + " s"],
+      ["Messages", entries.reduce((n, [, t]) => n + t.count, 0).toLocaleString("en-US")],
+      ["Errors", errors],
+      ["Warnings", all.length - errors],
+    ]) {
+      const el = add($("stats"), "div");
+      add(el, "small", label);
+      add(el, "b", n);
+    }
+    const names = new Set(entries.map(([name]) => name));
+    for (const event of all) for (const name of event[4]) names.add(name);
+    for (const name of names) add($("topic"), "option", name).value = name;
+    for (const [name, t] of entries) {
+      const row = add($("topics"), "tr");
+      for (const value of [
+        name,
+        t.count,
+        t.stamped,
+        fmt(t.rate_hz),
+        fmt(t.p95_gap_ms),
+        fmt(t.max_gap_ms),
+        fmt(t.p95_abs_age_ms),
+        t.kind || "—",
+      ])
+        add(row, "td", value);
+    }
+    if (data.sync.length) add($("pairs"), "h2", "Header synchronization");
+    for (const p of data.sync)
+      add(
+        $("pairs"),
+        "section",
+        p.source +
+          " → " +
+          p.target +
+          " · " +
+          p.matched +
+          " matched · " +
+          p.outside +
+          " over budget · p95 " +
+          fmt(p.p95_ms) +
+          " ms · max " +
+          fmt(p.max_ms) +
+          " ms",
+      );
+    let left = 0,
+      right = data.duration || 1,
+      visible = all,
+      pick = all[0],
+      page = 0;
+    const size = 20;
+    function choose(event) {
+      pick = event;
+      page = Math.floor(visible.indexOf(event) / size);
+      if (event[0] < left || event[1] > right) reset();
+      else draw();
+    }
+    function draw() {
+      const span = right - left;
+      $("plot").replaceChildren();
+      $("events").replaceChildren();
+      $("zoom").disabled = !pick;
+      $("reset").disabled = left === 0 && right === (data.duration || 1);
+      $("selected").textContent = pick
+        ? pick[0].toFixed(3) +
+          " – " +
+          pick[1].toFixed(3) +
+          " s · " +
+          pick[2] +
+          " · " +
+          pick[4].join(", ") +
+          " · " +
+          pick[5]
+        : "No findings match the filters.";
+      const axis = add($("plot"), "div", undefined, "lane");
+      add(axis, "small", "Elapsed seconds");
+      const ticks = add(axis, "div", undefined, "time");
+      for (let i = 0; i <= 4; i++)
+        add(ticks, "span", (left + (i * span) / 4).toFixed(span < 1 ? 4 : 2));
+      const lanes = new Map();
+      for (const e of visible)
+        for (const name of e[4]) {
+          if (!lanes.has(name)) lanes.set(name, []);
+          lanes.get(name).push(e);
+        }
+      for (const name of names) {
+        if ($("topic").value && $("topic").value !== name) continue;
+        const lane = add($("plot"), "div", undefined, "lane");
+        add(lane, "code", name).title = name;
+        const c = add(lane, "canvas"),
+          w = c.clientWidth || 600;
+        c.width = w * 2;
+        c.height = 68;
+        const ctx = c.getContext("2d");
+        ctx.scale(2, 2);
+        const x = (t) => (w * (t - left)) / span;
+        ctx.fillStyle = "#edf2f4";
+        ctx.fillRect(0, 0, w, 34);
+        const t = Object.prototype.hasOwnProperty.call(data.topics, name)
+          ? data.topics[name]
+          : null;
+        if (t) {
+          ctx.fillStyle = "#62b3aa";
+          ctx.fillRect(x(t.start), 14, Math.max(2, x(t.end) - x(t.start)), 6);
+        }
+        const events = lanes.get(name) || [];
+        for (const e of events) {
+          const a = Math.min(w - 3, x(e[0])),
+            b = x(e[1]);
+          if (b < 0 || x(e[0]) > w) continue;
+          ctx.fillStyle = e[3] === "error" ? "#c73d48" : "#d98814";
+          ctx.fillRect(a, e[3] === "error" ? 3 : 18, Math.max(3, b - a), 13);
+          if (e === pick) {
+            ctx.strokeStyle = "#142c39";
+            ctx.strokeRect(a - 1, 1, Math.max(5, b - a + 2), 32);
+          }
+        }
+        c.onclick = (ev) => {
+          const moment = left + (ev.offsetX * span) / w;
+          let best = Infinity,
+            match;
+          for (const e of events) {
+            const d = Math.max(0, e[0] - moment, moment - e[1]);
+            if (d < best) {
+              match = e;
+              best = d;
+            }
+          }
+          if (match) choose(match);
+        };
+      }
+      const start = page * size;
+      for (const e of visible.slice(start, start + size)) {
+        const row = add($("events"), "tr", undefined, e === pick ? "chosen" : "");
+        add(add(row, "td"), "button", e[0].toFixed(3)).onclick = () => choose(e);
+        add(row, "td", e[3], e[3]);
+        add(row, "td", e[2]);
+        add(row, "td", e[4].join(", "));
+        add(row, "td", e[5]);
+      }
+      $("count").textContent = visible.length
+        ? start + 1 + "–" + Math.min(start + size, visible.length) + " of " + visible.length
+        : "0 findings";
+      $("prev").disabled = page === 0;
+      $("next").disabled = start + size >= visible.length;
+    }
+    function reset() {
+      left = 0;
+      right = data.duration || 1;
+      draw();
+    }
+    $("level").onchange = $("topic").onchange = () => {
+      visible = all.filter(
+        (e) =>
+          (!$("level").value || $("level").value === e[3]) &&
+          (!$("topic").value || e[4].includes($("topic").value)),
+      );
+      pick = visible[0];
+      page = 0;
+      reset();
+    };
+    $("prev").onclick = () => {
+      page--;
+      draw();
+    };
+    $("next").onclick = () => {
+      page++;
+      draw();
+    };
+    $("reset").onclick = reset;
+    $("zoom").onclick = () => {
+      const pad = Math.max(0.001, (pick[1] - pick[0]) / 2);
+      left = Math.max(0, pick[0] - pad);
+      right = Math.min(data.duration || 1, pick[1] + pad);
+      draw();
+    };
+    window.onresize = draw;
+    draw();
+  </script>
+</html>

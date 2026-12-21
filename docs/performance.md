@@ -5,6 +5,7 @@ index when retaining every Python sample would be too expensive.
 
 ```python
 from bagstrata import analyze, read
+
 report = analyze(read("flight.db3"), memory_mb=16, topics=["/imu"], progress=print)
 print(report.topics)
 ```

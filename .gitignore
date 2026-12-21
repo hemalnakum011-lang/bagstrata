@@ -42,3 +42,11 @@ private_ops/
 /report.json
 /other.html
 /clean-profile.json
+.hypothesis/
+*.tlog
+*.BIN
+*.bin
+*.mcap.tmp
+*.csv
+*.TLOG
+*.CSV

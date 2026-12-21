@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bagstrata"
-version = "0.1.0"
+version = "0.2.0"
 description = "Offline ROS 2 bag timing analysis, synchronized incident reports and CI checks"
 readme = "README.md"
 license = "MIT"
@@ -34,7 +34,10 @@ Documentation = "https://github.com/hemalnakum011-lang/bagstrata#readme"
 bagstrata = "bagstrata.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.11"]
+compression = ["zstandard>=0.21", "lz4>=4.3"]
+flight = ["pymavlink>=2.4.42"]
+validation = ["mcap>=1.2.2", "coverage>=7", "hypothesis>=6", "mypy>=1.11", "playwright>=1.45"]
+dev = ["pytest>=8", "ruff>=0.11", "hypothesis>=6"]
 release = ["build>=1.2", "twine>=6"]
 
 [tool.setuptools.packages.find]

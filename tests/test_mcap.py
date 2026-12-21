@@ -107,3 +107,34 @@ def test_repeated_definitions(tmp_path: Path) -> None:
     path = tmp_path / "repeat.mcap"
     path.write_bytes(bag(chunk(SCHEMA + CHANNEL + MESSAGE) * 2))
     assert len(list(read(path))) == 2
+
+
+def test_data_crc(tmp_path: Path) -> None:
+    file = tmp_path / "checked.mcap"
+    raw = bag(SCHEMA + CHANNEL + MESSAGE)
+    prefix = raw[:-50]
+    file.write_bytes(prefix + record(15, struct.pack("<I", zlib.crc32(prefix))) + raw[-37:])
+    assert len(list(read(file))) == 1
+    file.write_bytes(file.read_bytes().replace(b"/clocked", b"/changed"))
+    with pytest.raises(ValueError, match="data section CRC"):
+        list(read(file))
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        bag(record(1, text("a") + text("b"))),
+        bag(record(2, bytes(20))),
+        bag(
+            record(3, struct.pack("<H", 1) + text("t") + text("ros2msg") + struct.pack("<I", 1))
+        ),
+        bag(SCHEMA + record(4, CHANNEL[9:-4] + struct.pack("<I", 1) + b"x")),
+        bag(b"")[:-37] + MAGIC,
+        MAGIC + bag(b"")[34:],
+    ],
+)
+def test_structure(tmp_path: Path, raw: bytes) -> None:
+    path = tmp_path / "broken.mcap"
+    path.write_bytes(raw)
+    with pytest.raises(ValueError):
+        list(read(path))

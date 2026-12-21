@@ -5,7 +5,7 @@ existing assignee or linked PR. Fork the repository on GitHub, then run these
 commands after substituting your fork owner and the issue number.
 
 ```bash
-git clone https://github.com/YOUR_LOGIN/bagstrata.git
+git clone https://github.com/hemalnakum011-lang/bagstrata.git
 cd bagstrata
 git remote add upstream https://github.com/hemalnakum011-lang/bagstrata.git
 git fetch upstream

@@ -1,7 +1,8 @@
 # bagstrata
 
-![Python](https://img.shields.io/badge/python-3.9%2B-146c78)
-![License](https://img.shields.io/badge/license-MIT-146c78)
+[![CI](https://github.com/hemalnakum011-lang/bagstrata/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hemalnakum011-lang/bagstrata/actions/workflows/ci.yml)
+[![Python 3.9–3.13](https://img.shields.io/badge/python-3.9–3.13-146c78)](https://github.com/hemalnakum011-lang/bagstrata/blob/main/pyproject.toml)
+[![License MIT](https://img.shields.io/badge/license-MIT-146c78)](https://github.com/hemalnakum011-lang/bagstrata/blob/main/LICENSE)
 
 **Offline timing diagnostics for ROS 2 recordings.** Use bagstrata to find
 gaps across sensor streams, measure recorder-to-header offsets and check
@@ -22,6 +23,8 @@ From a checkout, use Python 3.9 or later. The demo creates a new file and prints
 a matching JSON profile. Use an empty working directory for the generated files.
 
 ```bash
+git clone https://github.com/hemalnakum011-lang/bagstrata.git
+cd bagstrata
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[dev]'

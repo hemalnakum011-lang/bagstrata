@@ -2,12 +2,12 @@
 
 Pick an open issue and comment with the trace you plan to test. Check for an
 existing assignee or linked PR. Fork the repository on GitHub, then run these
-commands after substituting your fork owner, the upstream owner and the issue number.
+commands after substituting your fork owner and the issue number.
 
 ```bash
 git clone https://github.com/YOUR_LOGIN/bagstrata.git
 cd bagstrata
-git remote add upstream https://github.com/OWNER/bagstrata.git
+git remote add upstream https://github.com/hemalnakum011-lang/bagstrata.git
 git fetch upstream
 git switch -c issue-42-frame-check upstream/main
 python -m venv .venv

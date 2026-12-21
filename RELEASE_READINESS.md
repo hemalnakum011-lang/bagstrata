@@ -1,6 +1,6 @@
 # bagstrata 0.1.0 release readiness
 
-Local validation passed on Linux x86-64 on 2026-12-21. Publication is pending.
+Local validation passed on Linux x86-64 on 2026-12-21. See [GitHub Actions](https://github.com/hemalnakum011-lang/bagstrata/actions/workflows/ci.yml) for hosted results.
 
 ## Evidence
 
@@ -34,14 +34,9 @@ synthetic dashboard shown in the README.
   profiles and generated reports out of commits. Review staged paths and
   content before each release.
 
-## Before publication
+## Publication scope
 
-1. Confirm the 2026 MIT attribution to bagstrata contributors. The package
-   author matches the notice. Repository metadata cannot prove ownership.
-2. Confirm a monitored private reporting channel for the code of conduct.
-3. Confirm the upstream repository and package destination. Replace OWNER in
-   the contribution example once known. YOUR_LOGIN and example issue numbers
-   are substitutions for contributors.
-4. Obtain explicit publication approval. No remote CI run or package registry
-   ownership check is included in this local validation. Check the hosted
-   README links and dashboard image when the repository URL is available.
+The maintainer approved GitHub publication and the 2026 MIT attribution to
+Bagstrata contributors. The conduct reporting address `YOUR_EMAIL` is a
+placeholder. Replace it with a monitored private address before relying on
+that channel. Package registry publication is outside this release scope.

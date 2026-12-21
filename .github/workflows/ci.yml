@@ -30,8 +30,4 @@ jobs:
       - run: python -m pip install build twine
       - run: python -m build
       - run: python -m twine check --strict dist/*
-      - run: python -m pip install --no-deps dist/*.whl
-      - run: |
-          bagstrata demo clean.db3 --clean > profile.json
-          bagstrata analyze clean.db3 --profile profile.json --html report.html --check age --check gaps --check clocks --fail-on warning
-          test -s report.html
+      - run: python tools/check_install.py dist/*.whl dist/*.tar.gz

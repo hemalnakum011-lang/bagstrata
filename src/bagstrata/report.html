@@ -1,498 +1,287 @@
 <!doctype html>
-<html lang="en">
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <meta
-    http-equiv="Content-Security-Policy"
-    content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
-  />
-  <title>bagstrata · Recording analysis</title>
-  <style>
-    * {
-      box-sizing: border-box;
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Bagstrata · Recording investigation</title>
+<style>
+:root{--bg:#eef2f6;--card:white;--fg:#172739;--muted:#586d81;--line:#dbe3eb;--ink:#007c75;--err:#cb3549;--warn:#ab6304}
+.dark{--bg:#0e1925;--card:#172638;--fg:#ebf1f7;--muted:#acc0d5;--line:#314459;--ink:#54d7c1;--err:#ff8896;--warn:#ffbe60;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif}
+header{background:#102637;color:white;padding:14px 4%}header b{font-size:20px;letter-spacing:-.6px}
+header b:before{content:'▥';margin-right:10px;color:#54d7c1}
+main{width:92%;max-width:1500px;margin:auto;padding:24px 0}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.row>:first-child{margin-right:auto}
+h1,h2{margin:0;font-size:24px;letter-spacing:-.5px}h2{font-size:16px}
+section,.tile{border:1px solid var(--line);border-radius:11px;background:var(--card);padding:16px;margin-top:14px;min-width:0}
+.grid,#stats{display:grid;grid-template-columns:1fr 1fr;gap:14px}#stats{grid-template-columns:repeat(4,1fr)}
+.tile b{display:block;font-size:23px;margin-top:5px}small,.dim,th{font-size:12px;color:var(--muted)}
+.error{color:var(--err)}.warning{color:var(--warn)}
+button,input,select{background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;font:inherit;font-size:13px;padding:7px 10px;max-width:100%}
+button,select{cursor:pointer}button:hover,button:focus,select:focus,input:focus{outline:2px solid var(--ink)}
+button:disabled{opacity:.45}canvas{width:100%;display:block;cursor:crosshair;touch-action:pan-y}
+.scroll{overflow:auto;max-height:420px}table{border-collapse:collapse;width:100%;font-size:13px;text-align:left}th,td{border-bottom:1px solid var(--line);padding:10px;overflow-wrap:anywhere;min-width:82px}
+td:last-child{min-width:145px}th{white-space:nowrap}
+#topics{display:flex;flex-wrap:wrap;gap:12px;margin:14px 0;max-height:90px;overflow:auto}
+#topics label{overflow-wrap:anywhere}input{accent-color:var(--ink)}
+code,#cursor{font:12px monospace;color:var(--ink)}#note{color:var(--err)}
+#signal,#distribution{max-width:60%}
+@media(max-width:760px){.grid{display:block}#stats{grid-template-columns:1fr 1fr;gap:6px}section{padding:10px}.tile{padding:10px}.tile b{font-size:19px}}
+</style></head><body>
+<header class="row"><b>bagstrata</b>Offline investigation <button id="theme">Dark theme</button></header>
+<main>
+<div class="row"><h1>Recording overview</h1><small id="origin"></small></div>
+<div id="stats"></div><div id="note"></div>
+<section><div class="row"><h2>Event timeline</h2>
+<select id="incident" aria-label="Jump to incident"><option value="">Jump to incident</option></select>
+<button id="back" title="Pan left">←</button><button id="forward" title="Pan right">→</button>
+<button id="out" title="Zoom out">−</button><button id="in" title="Zoom in">+</button>
+<button id="reset">Full recording</button></div>
+<div id="topics"></div>
+<div class="scroll"><canvas id="timeline" aria-label="Topic spans and anomalies"></canvas></div>
+<div class="row"><span id="cursor"></span><small>Click a mark to zoom · drag to pan · <span class="error">Errors</span> / <span class="warning">Warnings</span></small></div></section>
+<div class="grid">
+<section><div class="row"><h2>Signal &amp; offset</h2><select id="signal" aria-label="Signal"></select></div>
+<canvas id="wave" aria-label="Signal plot"></canvas><small id="value"></small></section>
+<section><div class="row"><h2>Distributions</h2><select id="distribution" aria-label="Distribution topic"></select></div>
+<canvas id="bins" aria-label="Interval and frequency histograms"></canvas>
+<select id="kind" aria-label="Distribution metric"><option>Interval (ms)</option><option>Frequency (Hz)</option></select> <small>All positive intervals · log₂ bins</small></section></div>
+<section><div class="row"><h2>Findings</h2><input type="search" id="query" placeholder="Search findings" aria-label="Search findings">
+<select id="level" aria-label="Severity"><option value="">All levels</option><option>error</option><option>warning</option></select>
+<button id="export">Export JSON</button></div>
+<div class="scroll"><table><thead><tr id="headers"></tr></thead><tbody id="events"></tbody></table></div>
+<div class="row"><small id="count"></small><button id="prev">Previous</button><button id="next">Next</button></div></section>
+<section><h2>Sensor synchronization · maximum skew (ms)</h2><p class="dim">Rows are sources. Columns are targets. — indicates no matched stamps or no configured pair.</p><div class="scroll"><table id="matrix"></table></div></section>
+<section><h2>Topic inventory</h2><div class="scroll"><table><thead><tr><th>Topic</th><th>Messages</th><th>Rate (Hz)</th><th>Max gap (ms)</th><th>Stamped</th></tr></thead><tbody id="inventory"></tbody></table></div></section>
+<p class="dim">Keyboard · ← → pan · + − zoom · 0 reset · / search. Time shown in seconds from recorder start. Signal lines connect bucket extrema and may span missing observations.</p>
+</main>
+<script type="application/json" id="report-data">/*REPORT_DATA*/</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), data=JSON.parse($("report-data").textContent);
+function add(parent,tag,text){
+  const node=document.createElement(tag);
+  if(text!==undefined)node.textContent=text;
+  parent.append(node);
+  return node;
+}
+const fmt=n=>n==null?"—":String(Number(n.toPrecision(5))), duration=data.duration||1;
+$("origin").textContent="Recorder start · "+data.start+" ns";
+for(const [label,num,cls] of [
+  ["Duration",data.duration.toFixed(3)+" s",""],
+  ["Messages",data.topics.reduce((n,t)=>n+t[1],0).toLocaleString("en-US"),""],
+  ["Errors",data.errors,"error"],["Warnings",data.total-data.errors,"warning"]]){
+  const box=add($("stats"),"div");box.className="tile";
+  add(box,"small",label);add(box,"b",num).className=cls;
+}
+if(data.total>data.events.length)add($("note"),"p","Only first 20,000 findings shown and exportable. Use --json for all.");
+if(data.topics.length>180)add($("note"),"p","Timeline displays first 180 selected topics.");
+if(data.limited)add($("note"),"p","Signal preview limited to first 64 series.");
+for(const [id,a,b] of data.incidents)add($("incident"),"option","#"+id+" · "+a.toFixed(3)+" s").value=id;
+for(const [name,n,,,rate,gap,stamped] of data.topics){
+  const row=add($("inventory"),"tr");
+  for(const v of [name,n,fmt(rate),fmt(gap),stamped])add(row,"td",v);
+}
+const pairs=new Map(),targets=new Set();
+for(const p of data.sync){
+  if(!pairs.has(p.source))pairs.set(p.source,new Map());
+  pairs.get(p.source).set(p.target,p); targets.add(p.target);
+}
+if(pairs.size*targets.size>10000)add($("matrix").parentNode,"small","Matrix too large. Use --json for synchronization statistics.");
+else if(!pairs.size)add($("matrix").parentNode,"small","No synchronization pairs configured.");
+else {
+  const header=add($("matrix"),"tr");
+  for(const t of ["Source ↓",...targets])add(header,"th",t);
+  for(const [name,row] of pairs){
+    const tr=add($("matrix"),"tr");add(tr,"th",name);
+    for(const t of targets){
+      const p=row.get(t),cell=add(tr,"td",fmt(p?.max_ms));
+      if(p) add(cell,"small"," · "+p.outside+" outside / "+p.matched+" matched");
     }
-    body {
-      margin: 0;
-      background: #f2f5f6;
-      color: #192b37;
-      font:
-        15px/1.5 system-ui,
-        sans-serif;
+  }
+}
+const topics=new Map(data.topics.map(t=>[t[0],t]));
+for(const e of data.events)for(const name of e[4])if(!topics.has(name))topics.set(name,null);
+const active=new Set(topics.keys());
+for(const name of active){
+  const label=add($("topics"),"label"), input=add(label,"input");
+  input.type="checkbox"; input.checked=true; label.append(name);
+  input.onchange=()=>{if(input.checked)active.add(name);else active.delete(name);refresh()};
+}
+let left=0,right=duration,cursor=0,visible=[],page=0,order=0,sign=1;
+function view(a,b){
+  const size=Math.min(duration,Math.max(1e-9,b-a));
+  left=Math.max(0,Math.min(duration-size,a));right=left+size;
+  cursor=Math.min(right,Math.max(left,cursor));draw();
+}
+function focusEvent(a,b){
+  const pad=Math.max((b-a)/2,Math.min(.05,duration/10));
+  cursor=a;view(a-pad,b+pad);
+}
+function zoom(k){view(cursor-(cursor-left)*k,cursor+(right-cursor)*k)}
+function pan(k){view(left+k*(right-left),right+k*(right-left))}
+$("incident").onchange=()=>{
+  const i=data.incidents[$("incident").selectedIndex-1];
+  if(i)focusEvent(i[1],i[2]);else view(0,duration);
+};
+$("back").onclick=()=>pan(-.25);$("forward").onclick=()=>pan(.25);
+$("in").onclick=()=>zoom(.5);$("out").onclick=()=>zoom(2);
+$("reset").onclick=()=>{$("incident").selectedIndex=0;view(0,duration)};
+function canvas(id,h){
+  const el=$(id),w=el.clientWidth,dpr=Math.min(devicePixelRatio,2);
+  el.width=w*dpr;el.height=h*dpr;el.style.height=h+"px";
+  const c=el.getContext("2d");c.scale(dpr,dpr);c.font="11px monospace";
+  return [c,w];
+}
+const color=name=>getComputedStyle(document.documentElement).getPropertyValue("--"+name);
+function axis(c,w,h,pad){
+  const x=t=>pad+(w-pad-12)*(t-left)/(right-left);
+  c.fillStyle=color("muted");
+  const n=Math.max(1,Math.floor((w-pad)/110));
+  for(let i=0;i<=n;i++){
+    const t=left+(right-left)*i/n;
+    c.textAlign=i===0?"left":i===n?"right":"center";
+    c.fillText(t.toFixed(right-left<.1?6:3),x(t),h-10);
+    c.fillStyle=color("line");c.fillRect(x(t),10,1,h-38);c.fillStyle=color("muted");
+  }
+  c.textAlign="left";
+  return x;
+}
+function draw(){
+  $("cursor").textContent="t = "+cursor.toFixed(6)+" s";
+  const h=Math.min(active.size,180)*32+42,[c,w]=canvas("timeline",h),x=axis(c,w,h,96);
+  const lanes=new Map();let y=10;
+  for(const name of active){
+    if(lanes.size>=180)break;
+    lanes.set(name,y);c.fillStyle=color("fg");c.fillText(name,0,y+15,90);
+    c.fillStyle=color("line");c.fillRect(96,y,w-108,24);
+    const t=topics.get(name);
+    if(t&&t[2]<=right&&t[3]>=left){
+      c.fillStyle=color("ink");const start=x(Math.max(left,t[2]));
+      c.fillRect(start,y+10,Math.max(1,x(Math.min(right,t[3]))-start),4);
     }
-    main,
-    header div {
-      width: min(1180px, 94%);
-      margin: auto;
+    y+=32;
+  }
+  for(const e of visible){
+    if(e[1]<left||e[0]>right)continue;
+    c.fillStyle=color(e[3]==="error"?"err":"warn");
+    for(const name of e[4])if(lanes.has(name)){
+      const start=Math.min(w-15,x(Math.max(left,e[0])));
+      c.fillRect(start,lanes.get(name)+(e[3]==="error"?0:13),Math.max(3,x(Math.min(right,e[1]))-start),11);
     }
-    header {
-      background: #112c38;
-      color: #fff;
-      padding: 18px 0;
+  }
+  c.fillStyle=color("fg");c.fillRect(x(cursor),5,1,h-33);
+  const [g,width]=canvas("wave",166),plot=data.plots[$("signal").value];
+  $("value").textContent="No visible samples";
+  if(!plot)return;
+  const xx=axis(g,width,166,75),pts=plot[2].filter(p=>p[0]>=left&&p[0]<=right);
+  if(!pts.length)return;
+  const values=pts.map(p=>p[1]),lo=Math.min(...values),hi=Math.max(...values);
+  g.fillStyle=color("muted");g.fillText(fmt(hi),0,17,70);g.fillText(fmt(lo),0,132,70);
+  g.beginPath();g.fillStyle=g.strokeStyle=color("ink");g.lineWidth=1.5;
+  let nearest=pts[0];
+  for(const p of pts){
+    const a=xx(p[0]),b=hi===lo?74:130-114*(p[1]-lo)/(hi-lo);
+    g.lineTo(a,b);g.fillRect(a-1,b-1,2,2);
+    if(Math.abs(p[0]-cursor)<Math.abs(nearest[0]-cursor))nearest=p;
+  }
+  g.stroke();g.fillStyle=color("fg");g.fillRect(xx(cursor),5,1,133);
+  $("value").textContent="Closest plotted point · "+nearest[0].toFixed(6)+" s · "+fmt(nearest[1]);
+}
+function histogram(){
+  const [c,w]=canvas("bins",166),freq=$("kind").selectedIndex;
+  const bins=Object.entries(data.hist).filter(([name])=>active.has(name))[$("distribution").selectedIndex]?.[1];
+  if(!bins){c.fillStyle=color("muted");c.fillText("No positive intervals available",8,70);return;}
+  const rows=bins.map((n,i)=>[n,2**i]).filter(b=>b[0]);
+  if(freq)rows.reverse();
+  const width=w/rows.length,peak=Math.max(...bins);
+  rows.forEach(([n,t],i)=>{
+    const h=n*98/peak,x=i*width;
+    c.fillStyle=color("ink");c.fillRect(x+2,126-h,Math.max(1,width-4),h);
+    c.textAlign="center";c.fillStyle=color("muted");
+    if(width>28)c.fillText(n,x+width/2,120-h,width-4);
+    if(i%Math.ceil(75/width)===0){
+      const label=freq?">"+fmt(5e8/t):"≥"+fmt(t/1e6);
+      c.fillText(label,Math.max(35,Math.min(w-35,x+width/2)),146);
     }
-    header div,
-    .bar,
-    .controls {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 10px;
+  });
+}
+$("signal").onchange=draw;$("distribution").onchange=$("kind").onchange=histogram;
+let initializedSignal=false;
+function refresh(){
+  for(const id of ["signal","distribution"]){
+    const el=$(id),old=el.value;el.replaceChildren();
+    const labels=id==="signal"?data.plots.map(([name,k])=>[name,name+" · "+k]):Object.keys(data.hist).map(n=>[n,n]);
+    labels.forEach(([name,label],i)=>{if(active.has(name))add(el,"option",label).value=i});
+    el.value=old;if(el.selectedIndex<0)el.selectedIndex=0;
+  }
+  if(!initializedSignal){
+    initializedSignal=true;
+    const best=data.plots.findIndex(([n,k,p])=>active.has(n)&&k==="offset (ms)"&&p.some(pair=>pair[1]!==p[0][1]));
+    if(best>=0)$("signal").value=best;
+  }
+  histogram();filter();
+}
+function filter(){
+  const q=$("query").value.toLowerCase();
+  visible=data.events.filter(e=>e[4].some(n=>active.has(n))&&(!$("level").value||e[3]===$("level").value)&&(!q||e.join(" ").toLowerCase().includes(q)));
+  visible.sort((a,b)=>sign*(a[order]<b[order]?-1:a[order]>b[order]?1:0));
+  page=0;table();draw();
+}
+function table(){
+  $("events").replaceChildren();
+  for(const e of visible.slice(page*25,page*25+25)){
+    const tr=add($("events"),"tr");
+    const btn=add(add(tr,"td"),"button",e[0].toFixed(3));
+    btn.title=e[6]+" ns";btn.onclick=()=>focusEvent(e[0],e[1]);
+    add(tr,"td",e[1].toFixed(3));add(tr,"td",e[2]);add(tr,"td",e[3]).className=e[3];
+    add(tr,"td",e[4].join(", "));add(tr,"td",e[5]);
+  }
+  $("prev").disabled=!page;$("next").disabled=(page+1)*25>=visible.length;
+  $("count").textContent=visible.length+" matching · page "+(page+1);
+}
+["Start (s)","End (s)","Check","Level","Topics","Evidence"].forEach((name,i)=>{
+  add(add($("headers"),"th"),"button",name+" ↕").onclick=()=>{sign=order===i?-sign:1;order=i;filter()};
+});
+$("query").oninput=$("level").onchange=filter;
+$("prev").onclick=()=>{page--;table()};$("next").onclick=()=>{page++;table()};
+$("export").onclick=()=>{
+  const rows=visible.map(([,,code,level,topics,detail,start_ns,end_ns])=>({code,level,topics,detail,start_ns,end_ns}));
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(rows)],{type:"application/json"}));
+  a.download="findings.json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+for(const id of ["timeline","wave"]){
+  const el=$(id),pad=id==="timeline"?96:75;
+  let drag=null;
+  el.onpointerdown=e=>{el.setPointerCapture(e.pointerId);drag=[e.clientX,left,right]};
+  el.onpointermove=e=>{
+    const span=el.clientWidth-pad-12;
+    if(drag){
+      const delta=(drag[0]-e.clientX)*(drag[2]-drag[1])/span;
+      view(drag[1]+delta,drag[2]+delta);
+    }else{
+      cursor=Math.max(left,Math.min(right,left+(e.offsetX-pad)*(right-left)/span));draw();
     }
-    header strong {
-      letter-spacing: -1px;
-      font-size: 21px;
-    }
-    header span {
-      font-size: 12px;
-      color: #a8ddd6;
-      letter-spacing: 2px;
-    }
-    h1,
-    h2,
-    p {
-      margin: 0;
-    }
-    h1 {
-      font-size: 30px;
-      letter-spacing: -1px;
-    }
-    h2 {
-      font-size: 18px;
-    }
-    .bar {
-      margin: 24px 0 12px;
-    }
-    .muted,
-    small {
-      color: #526876;
-      font-size: 13px;
-    }
-    section {
-      border: 1px solid #dae2e6;
-      border-radius: 10px;
-      background: white;
-      padding: 18px;
-      margin: 12px 0;
-    }
-    #stats {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 8px;
-    }
-    #stats div {
-      border-left: 3px solid #0c857c;
-      padding: 2px 13px;
-    }
-    b {
-      display: block;
-      font-size: 23px;
-      letter-spacing: -0.5px;
-    }
-    code,
-    #selected,
-    td,
-    button,
-    select,
-    .time {
-      font:
-        13px/1.55 ui-monospace,
-        monospace;
-    }
-    button,
-    select {
-      background: white;
-      border: 1px solid #bdcbd1;
-      color: inherit;
-      border-radius: 5px;
-      padding: 6px 11px;
-      cursor: pointer;
-      max-width: 100%;
-    }
-    button:hover:not(:disabled) {
-      background: #e0f4ef;
-    }
-    button:disabled {
-      opacity: 0.45;
-      cursor: default;
-    }
-    .controls {
-      justify-content: flex-start;
-    }
-    #plot {
-      margin: 14px 0 8px;
-    }
-    .lane {
-      display: grid;
-      grid-template-columns: min(28%, 190px) 1fr;
-      align-items: center;
-      margin-top: 4px;
-    }
-    .lane code {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      padding-right: 8px;
-    }
-    canvas {
-      width: 100%;
-      height: 34px;
-      cursor: crosshair;
-      border-radius: 4px;
-    }
-    .time {
-      display: flex;
-      justify-content: space-between;
-      font-size: 11px;
-      color: #48606d;
-    }
-    #selected {
-      padding: 10px 14px;
-      border-left: 3px solid #158578;
-      background: #f1f7f7;
-      overflow-wrap: anywhere;
-    }
-    .scroll {
-      overflow: auto;
-    }
-    table {
-      border-collapse: collapse;
-      width: 100%;
-      text-align: left;
-      white-space: nowrap;
-    }
-    th,
-    td {
-      padding: 9px;
-      border-bottom: 1px solid #e9eef0;
-    }
-    th {
-      font-size: 12px;
-      color: #506573;
-    }
-    td {
-      font-variant-numeric: tabular-nums;
-    }
-    td:last-child {
-      white-space: normal;
-      min-width: 155px;
-    }
-    .error {
-      color: #b32c36;
-    }
-    .warning {
-      color: #945100;
-    }
-    .chosen {
-      background: #eaf6f3;
-    }
-    footer {
-      margin: 24px 0;
-      overflow-wrap: anywhere;
-    }
-    #events button {
-      border: 0;
-      text-decoration: underline;
-      background: transparent;
-      color: #075c5e;
-      padding: 0;
-    }
-    @media (max-width: 650px) {
-      #stats {
-        grid-template-columns: 1fr 1fr;
-      }
-      section {
-        padding: 12px;
-      }
-      h1 {
-        font-size: 24px;
-      }
-      .time span:nth-child(even) {
-        visibility: hidden;
-      }
-    }
-  </style>
-  <header>
-    <div><strong>bagstrata</strong><span>RECORDING ANALYSIS</span></div>
-  </header>
-  <main>
-    <div class="bar">
-      <h1 id="verdict"></h1>
-      <p id="origin" class="muted"></p>
-    </div>
-    <section id="stats"></section>
-    <div class="bar">
-      <h2>Event timeline</h2>
-      <div class="controls">
-        <button id="reset">Full recording</button><button id="zoom">Zoom to selection</button>
-      </div>
-    </div>
-    <section>
-      <div class="controls">
-        <select aria-label="Topic" id="topic">
-          <option value="">All topics</option>
-        </select>
-        <select aria-label="Severity" id="level">
-          <option value="">All levels</option>
-          <option>error</option>
-          <option>warning</option>
-        </select>
-        <small
-          >Teal shows topic span · <span class="error">Red marks errors</span> ·
-          <span class="warning">Amber marks warnings</span></small
-        >
-      </div>
-      <div id="plot"></div>
-      <div id="selected"></div>
-    </section>
-    <div class="bar">
-      <h2>Findings</h2>
-      <div class="controls">
-        <small id="count"></small> <button id="prev">Previous</button
-        ><button id="next">Next</button>
-      </div>
-    </div>
-    <section class="scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>Start (s)</th>
-            <th>Level</th>
-            <th>Check</th>
-            <th>Topics</th>
-            <th>Evidence</th>
-          </tr>
-        </thead>
-        <tbody id="events"></tbody>
-      </table>
-    </section>
-    <div class="bar">
-      <h2>Topic measurements</h2>
-      <small>Intervals and absolute header offsets in milliseconds</small>
-    </div>
-    <section class="scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>Topic</th>
-            <th>Messages</th>
-            <th>Stamped</th>
-            <th>Hz</th>
-            <th>p95 gap</th>
-            <th>Max gap</th>
-            <th>p95 offset</th>
-            <th>Message type</th>
-          </tr>
-        </thead>
-        <tbody id="topics"></tbody>
-      </table>
-    </section>
-    <div id="pairs"></div>
-    <footer class="muted">
-      Times are relative to the earliest record. A shared gap is an overlap of silent intervals.
-      Clock offsets include differences between time bases. Neither establishes a cause.
-    </footer>
-  </main>
-  <script id="report-data" type="application/json">
-    /*REPORT_DATA*/
-  </script>
-  <script>
-    "use strict";
-    const data = JSON.parse(document.getElementById("report-data").textContent);
-    const $ = (id) => document.getElementById(id);
-    function add(parent, tag, text, cls = "") {
-      const node = document.createElement(tag);
-      node.className = cls;
-      if (text !== undefined) node.textContent = text;
-      parent.append(node);
-      return node;
-    }
-    const fmt = (v) => (v == null ? "—" : v.toFixed(2));
-    const entries = Object.entries(data.topics),
-      all = data.events,
-      errors = all.filter((e) => e[3] === "error").length;
-    $("verdict").textContent = errors
-      ? "Timing checks failed"
-      : all.length
-        ? "Review warnings"
-        : "No findings";
-    $("origin").textContent = "Recorder start " + data.start + " ns";
-    for (const [label, n] of [
-      ["Duration", fmt(data.duration) + " s"],
-      ["Messages", entries.reduce((n, [, t]) => n + t.count, 0).toLocaleString("en-US")],
-      ["Errors", errors],
-      ["Warnings", all.length - errors],
-    ]) {
-      const el = add($("stats"), "div");
-      add(el, "small", label);
-      add(el, "b", n);
-    }
-    const names = new Set(entries.map(([name]) => name));
-    for (const event of all) for (const name of event[4]) names.add(name);
-    for (const name of names) add($("topic"), "option", name).value = name;
-    for (const [name, t] of entries) {
-      const row = add($("topics"), "tr");
-      for (const value of [
-        name,
-        t.count,
-        t.stamped,
-        fmt(t.rate_hz),
-        fmt(t.p95_gap_ms),
-        fmt(t.max_gap_ms),
-        fmt(t.p95_abs_age_ms),
-        t.kind || "—",
-      ])
-        add(row, "td", value);
-    }
-    if (data.sync.length) add($("pairs"), "h2", "Header synchronization");
-    for (const p of data.sync)
-      add(
-        $("pairs"),
-        "section",
-        p.source +
-          " → " +
-          p.target +
-          " · " +
-          p.matched +
-          " matched · " +
-          p.outside +
-          " over budget · p95 " +
-          fmt(p.p95_ms) +
-          " ms · max " +
-          fmt(p.max_ms) +
-          " ms",
-      );
-    let left = 0,
-      right = data.duration || 1,
-      visible = all,
-      pick = all[0],
-      page = 0;
-    const size = 20;
-    function choose(event) {
-      pick = event;
-      page = Math.floor(visible.indexOf(event) / size);
-      if (event[0] < left || event[1] > right) reset();
-      else draw();
-    }
-    function draw() {
-      const span = right - left;
-      $("plot").replaceChildren();
-      $("events").replaceChildren();
-      $("zoom").disabled = !pick;
-      $("reset").disabled = left === 0 && right === (data.duration || 1);
-      $("selected").textContent = pick
-        ? pick[0].toFixed(3) +
-          " – " +
-          pick[1].toFixed(3) +
-          " s · " +
-          pick[2] +
-          " · " +
-          pick[4].join(", ") +
-          " · " +
-          pick[5]
-        : "No findings match the filters.";
-      const axis = add($("plot"), "div", undefined, "lane");
-      add(axis, "small", "Elapsed seconds");
-      const ticks = add(axis, "div", undefined, "time");
-      for (let i = 0; i <= 4; i++)
-        add(ticks, "span", (left + (i * span) / 4).toFixed(span < 1 ? 4 : 2));
-      const lanes = new Map();
-      for (const e of visible)
-        for (const name of e[4]) {
-          if (!lanes.has(name)) lanes.set(name, []);
-          lanes.get(name).push(e);
-        }
-      for (const name of names) {
-        if ($("topic").value && $("topic").value !== name) continue;
-        const lane = add($("plot"), "div", undefined, "lane");
-        add(lane, "code", name).title = name;
-        const c = add(lane, "canvas"),
-          w = c.clientWidth || 600;
-        c.width = w * 2;
-        c.height = 68;
-        const ctx = c.getContext("2d");
-        ctx.scale(2, 2);
-        const x = (t) => (w * (t - left)) / span;
-        ctx.fillStyle = "#edf2f4";
-        ctx.fillRect(0, 0, w, 34);
-        const t = Object.prototype.hasOwnProperty.call(data.topics, name)
-          ? data.topics[name]
-          : null;
-        if (t) {
-          ctx.fillStyle = "#62b3aa";
-          ctx.fillRect(x(t.start), 14, Math.max(2, x(t.end) - x(t.start)), 6);
-        }
-        const events = lanes.get(name) || [];
-        for (const e of events) {
-          const a = Math.min(w - 3, x(e[0])),
-            b = x(e[1]);
-          if (b < 0 || x(e[0]) > w) continue;
-          ctx.fillStyle = e[3] === "error" ? "#c73d48" : "#d98814";
-          ctx.fillRect(a, e[3] === "error" ? 3 : 18, Math.max(3, b - a), 13);
-          if (e === pick) {
-            ctx.strokeStyle = "#142c39";
-            ctx.strokeRect(a - 1, 1, Math.max(5, b - a + 2), 32);
-          }
-        }
-        c.onclick = (ev) => {
-          const moment = left + (ev.offsetX * span) / w;
-          let best = Infinity,
-            match;
-          for (const e of events) {
-            const d = Math.max(0, e[0] - moment, moment - e[1]);
-            if (d < best) {
-              match = e;
-              best = d;
-            }
-          }
-          if (match) choose(match);
-        };
-      }
-      const start = page * size;
-      for (const e of visible.slice(start, start + size)) {
-        const row = add($("events"), "tr", undefined, e === pick ? "chosen" : "");
-        add(add(row, "td"), "button", e[0].toFixed(3)).onclick = () => choose(e);
-        add(row, "td", e[3], e[3]);
-        add(row, "td", e[2]);
-        add(row, "td", e[4].join(", "));
-        add(row, "td", e[5]);
-      }
-      $("count").textContent = visible.length
-        ? start + 1 + "–" + Math.min(start + size, visible.length) + " of " + visible.length
-        : "0 findings";
-      $("prev").disabled = page === 0;
-      $("next").disabled = start + size >= visible.length;
-    }
-    function reset() {
-      left = 0;
-      right = data.duration || 1;
-      draw();
-    }
-    $("level").onchange = $("topic").onchange = () => {
-      visible = all.filter(
-        (e) =>
-          (!$("level").value || $("level").value === e[3]) &&
-          (!$("topic").value || e[4].includes($("topic").value)),
-      );
-      pick = visible[0];
-      page = 0;
-      reset();
-    };
-    $("prev").onclick = () => {
-      page--;
-      draw();
-    };
-    $("next").onclick = () => {
-      page++;
-      draw();
-    };
-    $("reset").onclick = reset;
-    $("zoom").onclick = () => {
-      const pad = Math.max(0.001, (pick[1] - pick[0]) / 2);
-      left = Math.max(0, pick[0] - pad);
-      right = Math.min(data.duration || 1, pick[1] + pad);
-      draw();
-    };
-    window.onresize = draw;
-    draw();
-  </script>
-</html>
+  };
+  el.onpointercancel=()=>{drag=null};
+  el.onpointerup=e=>{
+    const click=drag&&Math.abs(e.clientX-drag[0])<4;drag=null;
+    if(!click||id!=="timeline")return;
+    const name=[...active][Math.floor((e.offsetY-10)/32)];
+    const t=left+(e.offsetX-pad)*(right-left)/(el.clientWidth-pad-12);
+    const level=(e.offsetY-10)%32<13?"error":"warning",tol=(right-left)*4/(el.clientWidth-pad-12);
+    const match=visible.find(f=>f[3]===level&&f[4].includes(name)&&t>=f[0]-tol&&t<=f[1]+tol);
+    if(match)focusEvent(match[0],match[1]);
+  };
+}
+$("theme").onclick=()=>{
+  $("theme").textContent=document.documentElement.classList.toggle("dark")?"Light theme":"Dark theme";
+  draw();histogram();
+};
+window.onkeydown=e=>{
+  if(e.ctrlKey||e.metaKey||e.altKey||e.target.matches("input,select"))return;
+  const fn=({ArrowLeft:()=>pan(-.25),ArrowRight:()=>pan(.25),"+":()=>zoom(.5),"-":()=>zoom(2),"0":()=>view(0,duration),"/":()=>$("query").focus()})[e.key];
+  if(fn){e.preventDefault();fn()}
+};
+window.onresize=()=>{draw();histogram()};refresh();
+</script></body></html>

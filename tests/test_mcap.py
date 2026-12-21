@@ -138,3 +138,29 @@ def test_structure(tmp_path: Path, raw: bytes) -> None:
     path.write_bytes(raw)
     with pytest.raises(ValueError):
         list(read(path))
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        SCHEMA.replace(b"ros2msg", b"ros2idl"),
+        record(3, SCHEMA[9:-4] + struct.pack("<I", 1) + b"x"),
+        record(3, struct.pack("<H", 2) + SCHEMA[11:])
+        + record(4, struct.pack("<HH", 5, 2) + CHANNEL[13:]),
+        record(4, CHANNEL[9:-4] + struct.pack("<I", 10) + text("x") + text("y")),
+    ],
+)
+def test_definition_identity(tmp_path: Path, extra: bytes) -> None:
+    p = tmp_path / "conflict.mcap"
+    p.write_bytes(bag(SCHEMA + CHANNEL + extra + MESSAGE))
+    with pytest.raises(ValueError, match="conflicting"):
+        list(read(p))
+
+
+@pytest.mark.parametrize("summary,offsets", [(1, 0), (500, 0), (80, 60)])
+def test_footer_offsets(tmp_path: Path, summary: int, offsets: int) -> None:
+    p = tmp_path / "bad.mcap"
+    raw = bag(SCHEMA + CHANNEL + MESSAGE)
+    p.write_bytes(raw[:-37] + record(2, struct.pack("<QQI", summary, offsets, 0)) + MAGIC)
+    with pytest.raises(ValueError, match="footer|bounds"):
+        list(read(p))

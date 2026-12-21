@@ -167,3 +167,60 @@ def test_zstd_streaming_encoder() -> None:
     data = bytes(524288)
     payload = zstd.ZstdCompressor(write_content_size=False).compress(data)
     assert _expand("zstd", payload, len(data)) == data
+
+
+def test_tlog_v1_does_not_invent_extension_data(tmp_path: Path) -> None:
+    mav = pytest.importorskip("pymavlink.dialects.v10.ardupilotmega")
+    sender = mav.MAVLink(None)
+    msg = sender.gps_raw_int_encode(5, 3, 1, 1, 100, 0, 0, 0, 0, 8)
+    path = tmp_path / "raw.tlog"
+    path.write_bytes(bytes(8) + msg.pack(sender))
+    (row,) = read(path)
+    assert set(row.values) == set(msg.fieldnames)
+    assert "yaw" not in row.values
+
+
+@pytest.mark.parametrize("size", [0, 1, 8, 10])
+def test_reject_wrong_v1_length_even_when_crc_matches(tmp_path: Path, size: int) -> None:
+    mav = pytest.importorskip("pymavlink.dialects.v10.ardupilotmega")
+    header_and_data = bytes([size, 0, 1, 1, 0]) + bytes(size)
+    crc = mav.x25crc(header_and_data + bytes([mav.mavlink_map[0].crc_extra])).crc
+    path = tmp_path / "bad.tlog"
+    path.write_bytes(bytes(8) + b"\xfe" + header_and_data + struct.pack("<H", crc))
+    with pytest.raises(ValueError, match="payload length"):
+        list(read(path))
+
+
+def test_tlog_disabled_crc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    mav = pytest.importorskip("pymavlink.dialects.v20.ardupilotmega")
+    monkeypatch.setattr(mav, "MAVLINK_IGNORE_CRC", "0")
+    with pytest.raises(ValueError, match="MAV_IGNORE_CRC"):
+        list(read(tmp_path / "bad.tlog"))
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        fmt(columns=b"TimeUS,Lat, "),
+        fmt().replace(b"GPS", b"   "),
+        fmt()[:3] + bytes([128]) + fmt()[4:],
+    ],
+)
+def test_bad_fmt_names_and_reserved_id(tmp_path: Path, record: bytes) -> None:
+    p = tmp_path / "bad.bin"
+    p.write_bytes(record)
+    with pytest.raises(ValueError, match="FMT"):
+        list(read(p))
+
+
+@pytest.mark.parametrize("content", [b"", b"test", bytes(524288)])
+@pytest.mark.parametrize("checksum", [True, False])
+def test_zstd_strict_frame(content: bytes, checksum: bool) -> None:
+    zstd = pytest.importorskip("zstandard")
+    frame = zstd.ZstdCompressor(
+        write_content_size=not content, write_checksum=checksum
+    ).compress(content)
+    assert _expand("zstd", frame, len(content)) == content
+    for bad in (frame[:-1], frame + frame, frame + b"junk"):
+        with pytest.raises(ValueError):
+            _expand("zstd", bad, len(content))

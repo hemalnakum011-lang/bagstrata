@@ -51,10 +51,15 @@ def _numeric(fields: dict) -> dict[str, float]:
 def read_tlog(path: Path) -> Iterator[Sample]:
     """Decode a big-endian microsecond prefix followed by a v1 or v2 frame."""
     try:
-        from pymavlink.dialects.v20 import ardupilotmega as dialect
+        from pymavlink.dialects.v10 import ardupilotmega as v1
+        from pymavlink.dialects.v20 import ardupilotmega as v2
     except ImportError as exc:
         raise ValueError("install bagstrata[flight] for MAVLink") from exc
-    decoder = dialect.MAVLink(None)
+    # The v2 dialect pads absent extension fields with zero on v1 packets.
+    # Decode by wire version so a missing field stays missing.
+    decoder1, decoder2 = v1.MAVLink(None), v2.MAVLink(None)
+    if v1.MAVLINK_IGNORE_CRC or v2.MAVLINK_IGNORE_CRC:
+        raise ValueError("MAVLink CRC validation disabled: unset MAV_IGNORE_CRC")
     with path.open("rb") as stream:
         while first := stream.read(1):
             time = int.from_bytes(first + _take(stream, 7), "big") * 1000
@@ -68,8 +73,14 @@ def read_tlog(path: Path) -> Iterator[Sample]:
                 raise ValueError("unsupported MAVLink frame or flags")
             packet = bytearray(head + _take(stream, size - 3))
             try:
-                msg = decoder.decode(packet)
-            except (dialect.MAVError, struct.error, IndexError) as exc:
+                if magic == 0xFE:
+                    spec = v1.mavlink_map.get(packet[5])
+                    if spec is not None and length != spec.unpacker.size:
+                        raise ValueError("invalid MAVLink v1 payload length")
+                    msg = decoder1.decode(packet)
+                else:
+                    msg = decoder2.decode(packet)
+            except (v1.MAVError, v2.MAVError, struct.error, IndexError) as exc:
                 raise ValueError(
                     f"invalid MAVLink packet ending at byte {stream.tell()}"
                 ) from exc
@@ -112,13 +123,21 @@ def read_bin(path: Path) -> Iterator[Sample]:
                     "<BB4s16s64s", _take(stream, 86)
                 )
                 name, codes, fields = _string(label), _string(fmt), _string(columns).split(",")
-                if not name or any(c not in "bBhHiIfdqQ" and c not in _CODES for c in codes):
+                if not name.strip() or any(
+                    c not in "bBhHiIfdqQ" and c not in _CODES for c in codes
+                ):
                     raise ValueError("unsupported DataFlash FMT")
                 spec = struct.Struct("<" + "".join(_CODES.get(c, c) for c in codes))
                 if (
                     spec.size + 3 != size
                     or len(fields) != len(codes)
                     or len(set(fields)) != len(fields)
+                    or any(not field.strip() for field in fields)
+                    or (
+                        ident == 128
+                        and (name, codes, fields)
+                        != ("FMT", "BBnNZ", ["Type", "Length", "Name", "Format", "Columns"])
+                    )
                 ):
                     raise ValueError(f"inconsistent DataFlash FMT for {name}")
                 formats[ident] = (name, codes, fields, spec)

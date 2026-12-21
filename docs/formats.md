@@ -32,15 +32,16 @@ time_ns,stamp_ns,topic,ax,ay
 
 Use `[compression]` for single-frame Zstandard and LZ4 chunks. The 128 MiB
 record limit applies separately to compressed records and expanded chunks.
-Budget additional memory for both buffers. Chunk length and optional CRC
-are checked. Whole-file CRC, summary validation and arbitrary schema decoding
-are outside scope. Only supported ROS 2 CDR messages supply header fields.
+Budget additional memory for both buffers. The reader checks chunk length, schema and channel definitions, footer
+boundaries and optional chunk and data-section CRCs. Summary indexes,
+summary CRCs and arbitrary schema decoding are outside scope. Only supported ROS 2 CDR messages supply header fields.
 
 ## Flight logs
 
 - `.tlog` expects unsigned big-endian Unix microseconds followed by a MAVLink
   1 or 2 frame. The `[flight]` extra provides the pymavlink ardupilotmega
-  dialect and packet CRC checks. Topics use
+  dialect and packet CRC checks. Unset `MAV_IGNORE_CRC` before loading
+  the dialect. If its parser has disabled CRC validation the reader stops. Topics use
   `/mavlink/<system>/<component>/<message>`. The clock retains the raw prefix,
   whose low two bits may encode a link ID. Packet signatures are not
   authenticated. Raw serial byte streams have no such timestamp prefix.

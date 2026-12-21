@@ -162,5 +162,5 @@ def test_footer_offsets(tmp_path: Path, summary: int, offsets: int) -> None:
     p = tmp_path / "bad.mcap"
     raw = bag(SCHEMA + CHANNEL + MESSAGE)
     p.write_bytes(raw[:-37] + record(2, struct.pack("<QQI", summary, offsets, 0)) + MAGIC)
-    with pytest.raises(ValueError, match="footer|bounds"):
+    with pytest.raises(ValueError, match=r"footer|bounds"):
         list(read(p))

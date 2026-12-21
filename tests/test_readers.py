@@ -136,3 +136,39 @@ def test_equal_numeric_part_names_use_filename_tiebreak(tmp_path: Path) -> None:
         row = {"topic": part, "time_ns": 0}
         (tmp_path / f"run_{part}.jsonl").write_text(json.dumps(row))
     assert [s.topic for s in read(tmp_path)] == ["01", "1"]
+
+
+@pytest.mark.parametrize("storage", ["", " WITHOUT ROWID"])
+@pytest.mark.parametrize("endian", ["<", ">"])
+def test_sqlite_large_cdr_and_binary_metadata(
+    tmp_path: Path, storage: str, endian: str
+) -> None:
+    p = tmp_path / "large.db3"
+    header = (
+        bytes([0, int(endian == "<"), 0, 0]) + struct.pack(endian + "iII", 12, 12, 2) + b"l\0"
+    )
+    point_cloud = header.ljust(2 * 1024**2, b"\0")
+    with closing(sqlite3.connect(p)) as db, db:
+        db.executescript(f"""
+            CREATE TABLE topics(id INTEGER PRIMARY KEY, name, type, serialization_format);
+            CREATE TABLE messages(id INTEGER PRIMARY KEY, topic_id, timestamp, data){storage};
+            INSERT INTO topics VALUES (1, 'lidar', 'sensor_msgs/msg/PointCloud2', 'cdr');
+            INSERT INTO topics VALUES (2, 'other', 'custom', 'cdr');
+            INSERT INTO topics VALUES (3, 'raw', 'sensor_msgs/msg/Image', 'opaque');
+        """)
+        db.executemany(
+            "INSERT INTO messages VALUES (?,?,?,?)",
+            [
+                (8, 1, 1, b""),
+                (5, 2, 5, point_cloud),
+                (2, 1, 9, point_cloud),
+                (6, 3, 3, point_cloud),
+            ],
+        )
+    large, unknown, raw, empty = read(p)
+    assert (large.frame, large.stamp_ns, large.size) == ("l", 12_000_000_012, len(point_cloud))
+    assert [large.time_ns, unknown.time_ns, raw.time_ns, empty.time_ns] == [9, 5, 3, 1]
+    assert not unknown.error and not raw.error
+    assert unknown.stamp_ns is raw.stamp_ns is None
+    assert unknown.size == raw.size == large.size
+    assert empty.size == 0 and empty.error

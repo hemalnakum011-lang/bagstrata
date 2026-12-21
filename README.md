@@ -149,8 +149,11 @@ A standalone program can pass its own iterable of `Sample` objects or use
 
 ## Formats and limits
 
-- **SQLite** opens rosbag2 .db3 files read-only in message ID order. Only the
-  first 4 KiB of each payload are fetched. Use a finalized recording.
+- **SQLite** opens rosbag2 .db3 files read-only in message ID order. Python receives
+  up to 4 KiB per supported CDR payload. Python 3.11+ with SQLite 3.37+
+  can read these prefixes incrementally on standard rowid tables. Older
+  runtimes and tables without rowids may load the whole BLOB in SQLite.
+  Use a finalized recording.
 - **MCAP** reads uncompressed records and optional Zstandard or LZ4 chunks in file order
   with a 128 MiB limit per record. Install `.[compression]` for compressed data.
   Chunk and data-section CRCs are checked when present. Summary indexes

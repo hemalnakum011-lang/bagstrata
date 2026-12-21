@@ -1,4 +1,4 @@
-"""Sequential MCAP data-section reader for uncompressed ROS 2 recordings."""
+"""Sequential MCAP data-section reader for ROS 2 recordings."""
 
 from __future__ import annotations
 
@@ -30,6 +30,42 @@ def _text(stream: BinaryIO) -> str:
     return _take(stream, length).decode("utf-8")
 
 
+def _expand(codec: str, payload: bytes, expected: int) -> bytes:
+    if expected > MAX_RECORD:
+        raise ValueError("MCAP expanded chunk exceeds 128 MiB")
+    if not codec:
+        return payload
+    try:
+        if codec == "zstd":
+            import zstandard
+
+            try:
+                size = zstandard.frame_content_size(payload)
+                if zstandard.get_frame_parameters(payload).window_size > MAX_RECORD:
+                    raise ValueError("excessive MCAP compression window")
+                if size not in (-1, expected):
+                    raise ValueError("MCAP compression size mismatch")
+                return zstandard.ZstdDecompressor(max_window_size=MAX_RECORD).decompress(
+                    payload, max_output_size=expected + 1, allow_extra_data=False
+                )
+            except zstandard.ZstdError as exc:
+                raise ValueError("invalid MCAP zstd compression") from exc
+        if codec == "lz4":
+            from lz4.frame import LZ4FrameDecompressor
+
+            decoder = LZ4FrameDecompressor()
+            try:
+                raw = decoder.decompress(payload, max_length=expected + 1)
+            except RuntimeError as exc:
+                raise ValueError("invalid MCAP lz4 compression") from exc
+            if not decoder.eof or decoder.unused_data:
+                raise ValueError("incomplete or trailing MCAP lz4 compression data")
+            return raw
+    except ImportError as exc:
+        raise ValueError("install bagstrata[compression] for MCAP compression") from exc
+    raise ValueError(f"unsupported MCAP compression {codec!r}")
+
+
 def _records(stream: BinaryIO, nested: bool = False) -> Iterator[tuple[int, io.BytesIO]]:
     """Expand one chunk at a time and verify its optional uncompressed CRC."""
     while True:
@@ -51,11 +87,9 @@ def _records(stream: BinaryIO, nested: bool = False) -> Iterator[tuple[int, io.B
             raise ValueError("nested MCAP chunk")
         _, _, expected, crc = struct.unpack("<QQQI", _take(body, 28))
         codec = _text(body)
-        if codec:
-            raise ValueError(f"unsupported MCAP compression {codec!r}, export uncompressed")
         (length,) = struct.unpack("<Q", _take(body, 8))
-        payload = _take(body, length)
-        if length != expected or (crc and zlib.crc32(payload) != crc):
+        payload = _expand(codec, _take(body, length), expected)
+        if len(payload) != expected or (crc and zlib.crc32(payload) != crc):
             raise ValueError("MCAP chunk size or CRC mismatch")
         yield from _records(io.BytesIO(payload), True)
 

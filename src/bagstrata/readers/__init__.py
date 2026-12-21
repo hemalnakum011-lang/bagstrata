@@ -10,6 +10,7 @@ from pathlib import Path
 from ..model import Sample
 from .mcap import read_mcap
 from .sqlite import read_db
+from .telemetry import read_bin, read_csv, read_tlog
 
 
 def unique_keys(pairs: list[tuple]) -> dict:
@@ -29,12 +30,21 @@ def read_jsonl(path: Path) -> Iterator[Sample]:
 
 
 def read(path: str | Path) -> Iterator[Sample]:
-    """Read .db3, .mcap or .jsonl. Never combine different formats implicitly."""
+    """Read one supported recording. Never combine different formats implicitly."""
     source = Path(path)
-    adapters = {".db3": read_db, ".mcap": read_mcap, ".jsonl": read_jsonl}
+    adapters = {
+        ".db3": read_db,
+        ".mcap": read_mcap,
+        ".jsonl": read_jsonl,
+        ".csv": read_csv,
+        ".bin": read_bin,
+        ".tlog": read_tlog,
+    }
     if source.is_dir():
-        candidates = [p for p in source.iterdir() if p.is_file() and p.suffix in adapters]
-        if len({p.suffix for p in candidates}) != 1:
+        candidates = [
+            p for p in source.iterdir() if p.is_file() and p.suffix.lower() in adapters
+        ]
+        if len({p.suffix.lower() for p in candidates}) != 1:
             raise ValueError("directory must contain exactly one supported recording format")
         parts = sorted(
             candidates,
@@ -46,6 +56,6 @@ def read(path: str | Path) -> Iterator[Sample]:
     else:
         parts = [source]
     for part in parts:
-        if part.suffix not in adapters:
-            raise ValueError("expected .db3, .mcap, .jsonl or a bag directory")
-        yield from adapters[part.suffix](part)
+        if part.suffix.lower() not in adapters:
+            raise ValueError("expected a supported recording or a bag directory")
+        yield from adapters[part.suffix.lower()](part)

@@ -10,6 +10,7 @@ from typing import Any
 
 from .checks import Detector, discover
 from .model import MS, SEC, Finding, Limit, Pair, Profile, Report, Sample, Trace, budget_ns
+from .storage import Distribution, Progress, Series, indexed, select_samples
 
 
 def _p95(values: list[int]) -> float | None:
@@ -68,23 +69,34 @@ def _overlaps(findings: Sequence[Finding]) -> Iterator[Finding]:
 
 
 def _sync(
-    pair: Pair, groups: Mapping[str, list[Sample]], start: int, findings: list[Finding]
+    pair: Pair, groups: Mapping[str, Sequence[Sample]], start: int, findings: list[Finding]
 ) -> dict[str, Any]:
     """Nearest-neighbor matching on header time with a reusable target index."""
     names = pair.source, pair.target
     source = groups.get(pair.source, [])
     target = groups.get(pair.target, [])
-    stamps = sorted(s.stamp_ns for s in target if s.stamp_ns is not None)
+    disk = target if isinstance(target, Series) else None
+    stamps = (
+        [] if disk is not None else sorted(s.stamp_ns for s in target if s.stamp_ns is not None)
+    )
+    stamped = disk.ages.count if disk is not None else len(stamps)
+    hist = Distribution(disk.db, "sync") if disk is not None else None
     threshold = budget_ns(pair.max_skew_ms)
-    distances = []
+    distances: list[int] = []
     outside = 0
     for sample in source:
-        if sample.stamp_ns is None or not stamps:
+        if sample.stamp_ns is None or not stamped:
             continue
         stamp = sample.stamp_ns
-        i = bisect_left(stamps, stamp)
-        skew = min(abs(t - stamp) for t in stamps[max(i - 1, 0) : i + 1])
-        distances.append(skew)
+        if disk is not None and hist is not None:
+            skew = disk.nearest(stamp)
+            hist.append(skew)
+            if hist.count % 1024 == 0:
+                hist.flush()
+        else:
+            i = bisect_left(stamps, stamp)
+            skew = min(abs(t - stamp) for t in stamps[max(i - 1, 0) : i + 1])
+            distances.append(skew)
         if skew > threshold:
             if outside == 0:
                 first = last = sample.time_ns
@@ -92,7 +104,17 @@ def _sync(
                 first = min(first, sample.time_ns)
                 last = max(last, sample.time_ns)
             outside += 1
-    if not distances or len(distances) != len(source) or len(stamps) != len(target):
+    if hist is not None:
+        hist.flush()
+        count = hist.count
+        p95 = hist.p95()
+        worst = hist.maximum
+        hist.db.execute("DELETE FROM hist WHERE k='sync'")
+    else:
+        count = len(distances)
+        p95 = _p95(distances)
+        worst = max(distances, default=0)
+    if not count or count != len(source) or stamped != len(target):
         findings.append(
             Finding(
                 "sync_unavailable",
@@ -110,18 +132,17 @@ def _sync(
                 names,
                 first,
                 last,
-                f"{outside}/{len(distances)} over {pair.max_skew_ms:g} ms "
-                f"(worst {max(distances) / MS:.3f} ms)",
+                f"{outside}/{count} over {pair.max_skew_ms:g} ms (worst {worst / MS:.3f} ms)",
                 "error",
             )
         )
     return {
         "source": pair.source,
         "target": pair.target,
-        "matched": len(distances),
+        "matched": count,
         "outside": outside,
-        "p95_ms": _p95(distances),
-        "max_ms": max(distances) / MS if distances else None,
+        "p95_ms": p95,
+        "max_ms": worst / MS if count else None,
     }
 
 
@@ -131,6 +152,12 @@ def analyze(
     *,
     checks: Sequence[str] | None = None,
     registry: Mapping[str, Detector] | None = None,
+    memory_mb: int | None = None,
+    temp_dir: str | None = None,
+    topics: Sequence[str] | None = None,
+    start_ns: int | None = None,
+    end_ns: int | None = None,
+    progress: Progress | None = None,
 ) -> Report:
     """Analyze one recording. Input order matters. No payloads are retained."""
     config = profile or Profile()
@@ -143,29 +170,47 @@ def analyze(
             raise ValueError(f"{name}: max_gap_ms requires gaps")
         if limit.max_age_ms is not None and "age" not in selected:
             raise ValueError(f"{name}: max_age_ms requires age")
+    samples = select_samples(
+        samples, topics=topics, start_ns=start_ns, end_ns=end_ns, progress=progress
+    )
+    if memory_mb is not None:
+        with indexed(samples, memory_mb, temp_dir, {p.target for p in config.sync}) as series:
+            return _summarize(series, config, selected, available)
     groups: dict[str, list[Sample]] = defaultdict(list)
     for sample in samples:
         group = groups[sample.topic]
         if group and group[0].kind != sample.kind:
             raise ValueError(f"conflicting message types on {sample.topic}")
         group.append(sample)
+    return _summarize(groups, config, selected, available)
+
+
+def _summarize(
+    groups: Mapping[str, list[Sample] | Series],
+    config: Profile,
+    selected: tuple[str, ...],
+    available: Mapping[str, Detector],
+) -> Report:
     if not groups:
         raise ValueError("recording contains no messages")
 
     stats = {}
     findings: list[Finding] = []
     for name, group in sorted(groups.items()):
-        trace = Trace.build(name, group, config.topics.get(name, Limit()))
-        stats[name] = _stats(trace)
-        errors = [s.time_ns for s in group if s.error]
-        if errors:
+        limit = config.topics.get(name, Limit())
+        if isinstance(group, Series):
+            trace = group.trace(limit)
+            stats[name] = group.stats(trace)
+            count, low, high = group.errors, group.error_first, group.error_last
+        else:
+            trace = Trace.build(name, group, limit)
+            stats[name] = _stats(trace)
+            errors = [s.time_ns for s in group if s.error]
+            count = len(errors)
+            low, high = min(errors, default=0), max(errors, default=0)
+        if count:
             findings.append(
-                trace.issue(
-                    "decode",
-                    min(errors),
-                    max(errors),
-                    f"{len(errors)} records with decoding issues",
-                )
+                trace.issue("decode", low, high, f"{count} records with decoding issues")
             )
         for detector in selected:
             for item in available[detector].run(trace):

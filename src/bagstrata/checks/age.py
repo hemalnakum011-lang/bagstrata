@@ -38,12 +38,17 @@ def run(trace: Trace) -> Iterator[Finding]:
             f"{count} outside ±{budget:g} ms, worst offset {peak / MS:+.3f} ms",
             "error",
         )
-    missing = [s.time_ns for s in trace.samples if s.stamp_ns is None]
+    missing = low = high = 0
+    for row in trace.samples:
+        if row.stamp_ns is None:
+            low = min(low, row.time_ns) if missing else row.time_ns
+            high = max(high, row.time_ns) if missing else row.time_ns
+            missing += 1
     if missing:
         yield trace.issue(
             "age_unavailable",
-            min(missing),
-            max(missing),
-            f"{len(missing)} records without a decoded stamp",
+            low,
+            high,
+            f"{missing} records without a decoded stamp",
             "error",
         )

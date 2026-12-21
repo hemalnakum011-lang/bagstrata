@@ -12,6 +12,7 @@ SUMMARY = "Recorder gaps beyond a budget or three nominal periods."
 def run(trace: Trace) -> Iterator[Finding]:
     """A configured budget overrides the cadence heuristic, including on sparse topics."""
     budget = trace.limit.max_gap_ms
+    threshold: float
     period = trace.period_ns
     if budget is not None:
         threshold = budget_ns(budget)
@@ -19,7 +20,10 @@ def run(trace: Trace) -> Iterator[Finding]:
         threshold = 3 * period
     else:
         return
-    for left, right in zip(trace.samples, trace.samples[1:]):
+    rows = iter(trace.samples)
+    previous = next(rows)
+    for right in rows:
+        left, previous = previous, right
         delta = right.time_ns - left.time_ns
         if delta <= threshold:
             continue

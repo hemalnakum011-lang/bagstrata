@@ -87,6 +87,8 @@ def html(report: Report, samples: Iterable[Sample] | None = None) -> str:
     def relative(ns: int) -> float:
         return (ns - report.start_ns) / SEC
 
+    preview = report.findings[:20000]
+    windows = incidents(replace(report, findings=preview))
     view: dict[str, Any] = {
         "duration": relative(report.end_ns),
         "start": str(report.start_ns),
@@ -116,12 +118,12 @@ def html(report: Report, samples: Iterable[Sample] | None = None) -> str:
                 str(f.start_ns),
                 str(f.end_ns),
             ]
-            for f in report.findings[:20000]
+            for f in preview
         ],
         "incidents": [
-            [i["id"], relative(i["start_ns"]), relative(i["end_ns"])]
-            for i in incidents(replace(report, findings=report.findings[:20000]))[:1000]
+            [i["id"], relative(i["start_ns"]), relative(i["end_ns"])] for i in windows[:1000]
         ],
+        "incidents_limited": len(windows) > 1000,
         **_plots(report, samples if samples is not None else ()),
     }
     template = files("bagstrata").joinpath("report.html").read_text(encoding="utf-8")

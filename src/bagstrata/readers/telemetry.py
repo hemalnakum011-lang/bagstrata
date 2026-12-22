@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import math
 import struct
+import warnings
 from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
@@ -113,6 +114,8 @@ def _string(data: bytes) -> str:
 def read_bin(path: Path) -> Iterator[Sample]:
     """Decode FMT-defined binary records with a boot-relative TimeUS or TimeMS."""
     formats: dict[int, tuple[str, str, list[str], struct.Struct]] = {}
+    invalid: dict[int, str] = {}
+    saw_data = False
     with path.open("rb") as stream:
         while first := stream.read(1):
             if first + _take(stream, 1) != b"\xa3\x95":
@@ -129,9 +132,7 @@ def read_bin(path: Path) -> Iterator[Sample]:
                     raise ValueError("unsupported DataFlash FMT")
                 spec = struct.Struct("<" + "".join(_CODES.get(c, c) for c in codes))
                 if (
-                    spec.size + 3 != size
-                    or len(fields) != len(codes)
-                    or len(set(fields)) != len(fields)
+                    len(set(fields)) != len(fields)
                     or any(not field.strip() for field in fields)
                     or (
                         ident == 128
@@ -140,8 +141,20 @@ def read_bin(path: Path) -> Iterator[Sample]:
                     )
                 ):
                     raise ValueError(f"inconsistent DataFlash FMT for {name}")
+                if spec.size + 3 != size or len(fields) != len(codes):
+                    # Some loggers emit unused, inconsistent FMT declarations.
+                    # Never guess a record layout or reuse an earlier definition.
+                    reason = f"inconsistent DataFlash FMT for {name} (ID {ident})"
+                    if ident == 128:
+                        raise ValueError(reason)
+                    invalid[ident] = reason
+                    continue
+                if ident in invalid:
+                    raise ValueError(invalid[ident])
                 formats[ident] = (name, codes, fields, spec)
                 continue
+            if key in invalid:
+                raise ValueError(invalid[key])
             if key not in formats:
                 raise ValueError(f"missing DataFlash FMT for {key}")
             name, codes, fields, spec = formats[key]
@@ -153,6 +166,7 @@ def read_bin(path: Path) -> Iterator[Sample]:
                 k: v / 100 if c in "cCeE" else v / 10000000 if c == "L" else v
                 for k, c, v in zip(fields, codes, raw)
             }
+            saw_data = True
             yield Sample(
                 f"/dataflash/{name}",
                 raw[0] * scale,
@@ -160,3 +174,9 @@ def read_bin(path: Path) -> Iterator[Sample]:
                 kind=name,
                 values=_numeric(data),
             )
+
+    if invalid:
+        if not saw_data:
+            raise ValueError(next(iter(invalid.values())))
+        for reason in invalid.values():
+            warnings.warn(f"Unused {reason}", RuntimeWarning, stacklevel=2)

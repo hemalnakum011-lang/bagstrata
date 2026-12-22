@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from bagstrata import Profile, Sample, analyze, read
+from bagstrata import Limit, Profile, Sample, analyze, read
 from bagstrata.demo import PROFILE, demo
 from bagstrata.render import _plots, html
 
@@ -60,12 +60,21 @@ def test_browser(tmp_path: Path) -> None:
         assert page.locator("#events tr").count() == 8
         if os.environ.get("DASHBOARD_CAPTURE"):
             page.screenshot(path="docs/dashboard.png")
-        page.select_option("#incident", index=1)
+        page.focus("#incident")
+        page.keyboard.press("ArrowDown")
+        assert page.input_value("#incident") == "1"
         page.keyboard.press("0")
+        assert page.input_value("#incident") == ""
         page.click("#theme")
         page.select_option("#kind", index=1)
         page.select_option("#signal", index=1)
+        timeline = page.locator("#timeline")
+        pixels = timeline.evaluate("c => c.toDataURL()")
+        marker = page.locator("#timelineMarker")
+        before = marker.bounding_box()
         page.hover("#wave")
+        assert marker.bounding_box() != before
+        assert timeline.evaluate("c => c.toDataURL()") == pixels
         page.click("#headers button:nth-child(1)", strict=False)
         page.fill("#query", "shared_gap")
         assert page.locator("#events tr").count() == 1
@@ -75,8 +84,45 @@ def test_browser(tmp_path: Path) -> None:
             report.start_ns + 5050000000
         )
         page.set_viewport_size({"width": 390, "height": 844})
+        page.click("#events button")
+        assert page.locator("#cursor").inner_text() == "t = 5.050000 s"
+        bounds = timeline.bounding_box()
+        assert bounds and 0 <= bounds["y"] <= 844 - bounds["height"]
         assert page.evaluate("document.body.scrollWidth<=innerWidth")
         if os.environ.get("DASHBOARD_CAPTURE"):
             page.screenshot(path="build/mobile.png")
         assert not errors
+        browser.close()
+
+
+@pytest.mark.skipif(not os.environ.get("BROWSER_TEST"), reason="opt-in local Chromium")
+def test_browser_paging_and_point_recording(tmp_path: Path) -> None:
+    from playwright.sync_api import sync_playwright
+
+    # Alternating offsets produce 1,001 separate age incidents.
+    rows = [
+        Sample("/imu", i * 100_000_000, i * 100_000_000 - (2_000_000 if i % 2 == 0 else 0))
+        for i in range(2002)
+    ]
+    report = analyze(rows, Profile({"/imu": Limit(max_age_ms=1)}), checks=["age"])
+    path = tmp_path / "report.html"
+    path.write_text(html(report, rows), encoding="utf8")
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
+        page = browser.new_page()
+        page.goto(path.as_uri())
+        assert "1,000 incidents" in page.locator("#note").inner_text()
+        assert page.locator("#incident option").count() == 1001  # Includes the placeholder.
+        table = page.locator("#events")
+        table.evaluate("e => e.closest('.scroll').scrollTop = 10000")
+        assert table.evaluate("e => e.closest('.scroll').scrollTop") > 0
+        page.click("#next")
+        assert table.locator("button").first.inner_text() == "5.000"
+        assert table.evaluate("e => e.closest('.scroll').scrollTop") == 0
+
+        path.write_text(html(analyze(rows[:1]), rows[:1]), encoding="utf8")
+        page.reload()
+        page.hover("#timeline")
+        assert page.locator("#cursor").inner_text() == "t = 0.000000 s"
+        assert page.locator("#note").inner_text() == ""
         browser.close()

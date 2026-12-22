@@ -19,6 +19,7 @@ section,.tile{border:1px solid var(--line);border-radius:11px;background:var(--c
 button,input,select{background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:6px;font:inherit;font-size:13px;padding:7px 10px;max-width:100%}
 button,select{cursor:pointer}button:hover,button:focus,select:focus,input:focus{outline:2px solid var(--ink)}
 button:disabled{opacity:.45}canvas{width:100%;display:block;cursor:crosshair;touch-action:pan-y}
+.plot{position:relative}.plot span{position:absolute;left:0;top:5px;bottom:28px;width:1px;background:var(--fg);pointer-events:none}
 .scroll{overflow:auto;max-height:420px}table{border-collapse:collapse;width:100%;font-size:13px;text-align:left}th,td{border-bottom:1px solid var(--line);padding:10px;overflow-wrap:anywhere;min-width:82px}
 td:last-child{min-width:145px}th{white-space:nowrap}
 #topics{display:flex;flex-wrap:wrap;gap:12px;margin:14px 0;max-height:90px;overflow:auto}
@@ -37,11 +38,11 @@ code,#cursor{font:12px monospace;color:var(--ink)}#note{color:var(--err)}
 <button id="out" title="Zoom out">−</button><button id="in" title="Zoom in">+</button>
 <button id="reset">Full recording</button></div>
 <div id="topics"></div>
-<div class="scroll"><canvas id="timeline" aria-label="Topic spans and anomalies"></canvas></div>
+<div id="tracks" class="scroll"><div class="plot"><canvas id="timeline" aria-label="Topic spans and anomalies"></canvas><span id="timelineMarker"></span></div></div>
 <div class="row"><span id="cursor"></span><small>Click a mark to zoom · drag to pan · <span class="error">Errors</span> / <span class="warning">Warnings</span></small></div></section>
 <div class="grid">
 <section><div class="row"><h2>Signal &amp; offset</h2><select id="signal" aria-label="Signal"></select></div>
-<canvas id="wave" aria-label="Signal plot"></canvas><small id="value"></small></section>
+<div class="plot"><canvas id="wave" aria-label="Signal plot"></canvas><span id="waveMarker"></span></div><small id="value"></small></section>
 <section><div class="row"><h2>Distributions</h2><select id="distribution" aria-label="Distribution topic"></select></div>
 <canvas id="bins" aria-label="Interval and frequency histograms"></canvas>
 <select id="kind" aria-label="Distribution metric"><option>Interval (ms)</option><option>Frequency (Hz)</option></select> <small>All positive intervals · log₂ bins</small></section></div>
@@ -64,7 +65,7 @@ function add(parent,tag,text){
   parent.append(node);
   return node;
 }
-const fmt=n=>n==null?"—":String(Number(n.toPrecision(5))), duration=data.duration||1;
+const fmt=n=>n==null?"—":String(Number(n.toPrecision(5))), duration=data.duration;
 $("origin").textContent="Recorder start · "+data.start+" ns";
 for(const [label,num,cls] of [
   ["Duration",data.duration.toFixed(3)+" s",""],
@@ -74,7 +75,7 @@ for(const [label,num,cls] of [
   add(box,"small",label);add(box,"b",num).className=cls;
 }
 if(data.total>data.events.length)add($("note"),"p","Only first 20,000 findings shown and exportable. Use --json for all.");
-if(data.topics.length>180)add($("note"),"p","Timeline displays first 180 selected topics.");
+if(data.incidents_limited)add($("note"),"p","Jump to incident lists the first 1,000 incidents. Use the incidents command for all.");
 if(data.limited)add($("note"),"p","Signal preview limited to first 64 series.");
 for(const [id,a,b] of data.incidents)add($("incident"),"option","#"+id+" · "+a.toFixed(3)+" s").value=id;
 for(const [name,n,,,rate,gap,stamped] of data.topics){
@@ -101,13 +102,14 @@ else {
 }
 const topics=new Map(data.topics.map(t=>[t[0],t]));
 for(const e of data.events)for(const name of e[4])if(!topics.has(name))topics.set(name,null);
+if(topics.size>180)add($("note"),"p","Timeline displays first 180 selected topics.");
 const active=new Set(topics.keys());
 for(const name of active){
   const label=add($("topics"),"label"), input=add(label,"input");
   input.type="checkbox"; input.checked=true; label.append(name);
   input.onchange=()=>{if(input.checked)active.add(name);else active.delete(name);refresh()};
 }
-let left=0,right=duration,cursor=0,visible=[],page=0,order=0,sign=1;
+let left=0,right=duration,cursor=0,visible=[],points=[],page=0,order=0,sign=1;
 function view(a,b){
   const size=Math.min(duration,Math.max(1e-9,b-a));
   left=Math.max(0,Math.min(duration-size,a));right=left+size;
@@ -117,6 +119,13 @@ function focusEvent(a,b){
   const pad=Math.max((b-a)/2,Math.min(.05,duration/10));
   cursor=a;view(a-pad,b+pad);
 }
+function focusFinding(e){
+  $("incident").selectedIndex=0;
+  focusEvent(e[0],e[1]);
+  const tracks=$("tracks"),lane=[...active].slice(0,180).findIndex(name=>e[4].includes(name));
+  if(lane>=0)tracks.scrollTop=10+lane*32+12-tracks.clientHeight/2;
+  tracks.closest("section").scrollIntoView({block:"nearest"});
+}
 function zoom(k){view(cursor-(cursor-left)*k,cursor+(right-cursor)*k)}
 function pan(k){view(left+k*(right-left),right+k*(right-left))}
 $("incident").onchange=()=>{
@@ -125,7 +134,8 @@ $("incident").onchange=()=>{
 };
 $("back").onclick=()=>pan(-.25);$("forward").onclick=()=>pan(.25);
 $("in").onclick=()=>zoom(.5);$("out").onclick=()=>zoom(2);
-$("reset").onclick=()=>{$("incident").selectedIndex=0;view(0,duration)};
+function resetView(){$("incident").selectedIndex=0;view(0,duration)}
+$("reset").onclick=resetView;
 function canvas(id,h){
   const el=$(id),w=el.clientWidth,dpr=Math.min(devicePixelRatio,2);
   el.width=w*dpr;el.height=h*dpr;el.style.height=h+"px";
@@ -133,11 +143,12 @@ function canvas(id,h){
   return [c,w];
 }
 const color=name=>getComputedStyle(document.documentElement).getPropertyValue("--"+name);
+const position=(t,w,pad)=>pad+(w-pad-12)*(t-left)/(right-left||1);
 function axis(c,w,h,pad){
-  const x=t=>pad+(w-pad-12)*(t-left)/(right-left);
+  const x=t=>position(t,w,pad);
   c.fillStyle=color("muted");
   const n=Math.max(1,Math.floor((w-pad)/110));
-  for(let i=0;i<=n;i++){
+  for(let i=0;i<=(right===left?0:n);i++){
     const t=left+(right-left)*i/n;
     c.textAlign=i===0?"left":i===n?"right":"center";
     c.fillText(t.toFixed(right-left<.1?6:3),x(t),h-10);
@@ -146,8 +157,20 @@ function axis(c,w,h,pad){
   c.textAlign="left";
   return x;
 }
-function draw(){
+// A hover moves two lines without repainting the timeline or the signal.
+function showCursor(){
+  for(const [id,pad] of [["timeline",96],["wave",75]]){
+    const x=position(cursor,$(id).clientWidth,pad);
+    $(id+"Marker").style.transform="translateX("+x+"px)";
+  }
   $("cursor").textContent="t = "+cursor.toFixed(6)+" s";
+  $("waveMarker").hidden=!points.length;
+  if(!points.length){$("value").textContent="No visible samples";return}
+  let nearest=points[0];
+  for(const p of points)if(Math.abs(p[0]-cursor)<Math.abs(nearest[0]-cursor))nearest=p;
+  $("value").textContent="Closest plotted point · "+nearest[0].toFixed(6)+" s · "+fmt(nearest[1]);
+}
+function draw(){
   const h=Math.min(active.size,180)*32+42,[c,w]=canvas("timeline",h),x=axis(c,w,h,96);
   const lanes=new Map();let y=10;
   for(const name of active){
@@ -161,31 +184,29 @@ function draw(){
     }
     y+=32;
   }
+  const error=color("err"),warning=color("warn");
   for(const e of visible){
     if(e[1]<left||e[0]>right)continue;
-    c.fillStyle=color(e[3]==="error"?"err":"warn");
+    c.fillStyle=e[3]==="error"?error:warning;
     for(const name of e[4])if(lanes.has(name)){
       const start=Math.min(w-15,x(Math.max(left,e[0])));
       c.fillRect(start,lanes.get(name)+(e[3]==="error"?0:13),Math.max(3,x(Math.min(right,e[1]))-start),11);
     }
   }
-  c.fillStyle=color("fg");c.fillRect(x(cursor),5,1,h-33);
   const [g,width]=canvas("wave",166),plot=data.plots[$("signal").value];
-  $("value").textContent="No visible samples";
+  points=plot?plot[2].filter(p=>p[0]>=left&&p[0]<=right):[];
+  showCursor();
   if(!plot)return;
-  const xx=axis(g,width,166,75),pts=plot[2].filter(p=>p[0]>=left&&p[0]<=right);
-  if(!pts.length)return;
-  const values=pts.map(p=>p[1]),lo=Math.min(...values),hi=Math.max(...values);
+  const xx=axis(g,width,166,75);
+  if(!points.length)return;
+  const values=points.map(p=>p[1]),lo=Math.min(...values),hi=Math.max(...values);
   g.fillStyle=color("muted");g.fillText(fmt(hi),0,17,70);g.fillText(fmt(lo),0,132,70);
   g.beginPath();g.fillStyle=g.strokeStyle=color("ink");g.lineWidth=1.5;
-  let nearest=pts[0];
-  for(const p of pts){
+  for(const p of points){
     const a=xx(p[0]),b=hi===lo?74:130-114*(p[1]-lo)/(hi-lo);
     g.lineTo(a,b);g.fillRect(a-1,b-1,2,2);
-    if(Math.abs(p[0]-cursor)<Math.abs(nearest[0]-cursor))nearest=p;
   }
-  g.stroke();g.fillStyle=color("fg");g.fillRect(xx(cursor),5,1,133);
-  $("value").textContent="Closest plotted point · "+nearest[0].toFixed(6)+" s · "+fmt(nearest[1]);
+  g.stroke();
 }
 function histogram(){
   const [c,w]=canvas("bins",166),freq=$("kind").selectedIndex;
@@ -228,11 +249,12 @@ function filter(){
   page=0;table();draw();
 }
 function table(){
+  $("events").closest(".scroll").scrollTop=0;
   $("events").replaceChildren();
   for(const e of visible.slice(page*25,page*25+25)){
     const tr=add($("events"),"tr");
     const btn=add(add(tr,"td"),"button",e[0].toFixed(3));
-    btn.title=e[6]+" ns";btn.onclick=()=>focusEvent(e[0],e[1]);
+    btn.title=e[6]+" ns";btn.onclick=()=>focusFinding(e);
     add(tr,"td",e[1].toFixed(3));add(tr,"td",e[2]);add(tr,"td",e[3]).className=e[3];
     add(tr,"td",e[4].join(", "));add(tr,"td",e[5]);
   }
@@ -260,7 +282,7 @@ for(const id of ["timeline","wave"]){
       const delta=(drag[0]-e.clientX)*(drag[2]-drag[1])/span;
       view(drag[1]+delta,drag[2]+delta);
     }else{
-      cursor=Math.max(left,Math.min(right,left+(e.offsetX-pad)*(right-left)/span));draw();
+      cursor=Math.max(left,Math.min(right,left+(e.offsetX-pad)*(right-left)/span));showCursor();
     }
   };
   el.onpointercancel=()=>{drag=null};
@@ -271,7 +293,7 @@ for(const id of ["timeline","wave"]){
     const t=left+(e.offsetX-pad)*(right-left)/(el.clientWidth-pad-12);
     const level=(e.offsetY-10)%32<13?"error":"warning",tol=(right-left)*4/(el.clientWidth-pad-12);
     const match=visible.find(f=>f[3]===level&&f[4].includes(name)&&t>=f[0]-tol&&t<=f[1]+tol);
-    if(match)focusEvent(match[0],match[1]);
+    if(match){$("incident").selectedIndex=0;focusEvent(match[0],match[1])}
   };
 }
 $("theme").onclick=()=>{
@@ -279,8 +301,8 @@ $("theme").onclick=()=>{
   draw();histogram();
 };
 window.onkeydown=e=>{
-  if(e.ctrlKey||e.metaKey||e.altKey||e.target.matches("input,select"))return;
-  const fn=({ArrowLeft:()=>pan(-.25),ArrowRight:()=>pan(.25),"+":()=>zoom(.5),"-":()=>zoom(2),"0":()=>view(0,duration),"/":()=>$("query").focus()})[e.key];
+  if(e.ctrlKey||e.metaKey||e.altKey||e.target.matches("input,select")&&!(e.target===$("incident")&&e.key==="0"))return;
+  const fn=({ArrowLeft:()=>pan(-.25),ArrowRight:()=>pan(.25),"+":()=>zoom(.5),"-":()=>zoom(2),"0":resetView,"/":()=>$("query").focus()})[e.key];
   if(fn){e.preventDefault();fn()}
 };
 window.onresize=()=>{draw();histogram()};refresh();

@@ -7,11 +7,14 @@ numeric fields, which can include positions. Review it before sharing.
 ![Demo showing the shared interruption and later odometry offset](dashboard.png)
 
 - Pick an incident, click an event mark or select a finding's start time to
-  frame its interval. Use the topic checkboxes to hide unrelated channels.
+  frame its interval. Selecting a start time brings the timeline and the
+  first displayed topic for that finding into view. Use the topic
+  checkboxes to hide unrelated channels.
   Any selected topic keeps a shared event visible. The incident selector
   controls zoom independently of the findings filter.
 - Drag horizontally to pan or use the arrow keys. Zoom with + and − around
-  the cursor. Press 0 to reset. The cursor shares recorder time across the
+  the cursor. Press 0 to reset the view and incident selector. The cursor
+  stays at zero for a recording with a single timestamp. It shares time across the
   timeline and selected signal. Offset is recorder minus header in ms.
 - Search with / and sort by clicking a column. Export JSON downloads all
   matching preview rows across pages in sort order. Time bounds are exact

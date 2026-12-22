@@ -224,3 +224,18 @@ def test_zstd_strict_frame(content: bytes, checksum: bool) -> None:
     for bad in (frame[:-1], frame + frame, frame + b"junk"):
         with pytest.raises(ValueError):
             _expand("zstd", bad, len(content))
+
+
+def test_unused_inconsistent_fmt_is_reported(tmp_path: Path) -> None:
+    path = tmp_path / "legacy.bin"
+    stale = fmt(size=10).replace(b"\x80\x01", b"\x80\x02")
+    path.write_bytes(stale + fmt() + DATA)
+    with pytest.warns(RuntimeWarning, match="Unused inconsistent DataFlash FMT"):
+        (row,) = read(path)
+    assert row.time_ns == 123456789000
+    path.write_bytes(stale + fmt() + DATA + DATA.replace(b"\x95\x01", b"\x95\x02"))
+    with pytest.raises(ValueError, match="inconsistent DataFlash FMT"):
+        list(read(path))
+    path.write_bytes(fmt() + DATA + fmt(size=10) + DATA)
+    with pytest.raises(ValueError, match="inconsistent DataFlash FMT"):
+        list(read(path))
